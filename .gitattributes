@@ -1,0 +1,8 @@
+* text=auto
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.zip binary
+*.pdf binary
+public/assets/*.js -text -diff

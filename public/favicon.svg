@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="pmBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#0d9488" />
+    </linearGradient>
+    <linearGradient id="pmCabinet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#pmBg)" />
+  <rect x="13" y="10" width="38" height="44" rx="4" fill="url(#pmCabinet)" stroke="#0f172a" stroke-width="2" />
+  <rect x="18" y="15" width="28" height="34" rx="2" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" />
+  <rect x="21" y="21" width="22" height="4" rx="1" fill="#0f766e" />
+  <rect x="21" y="31" width="22" height="4" rx="1" fill="#0f766e" />
+  <rect x="23" y="18" width="7" height="10" rx="1.2" fill="#0f172a" />
+  <rect x="33" y="18" width="8" height="10" rx="1.2" fill="#0284c7" />
+  <rect x="23" y="28" width="11" height="10" rx="1.2" fill="#334155" />
+  <path d="M40 27 L36 35 H40 L38 42 L44 33 H40 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="0.9" stroke-linejoin="round" />
+  <rect x="20" y="42" width="24" height="3.5" rx="1" fill="#475569" />
+</svg>

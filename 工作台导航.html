@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PanelMind · 工作台导航</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#163137;font:15px/1.7 "Microsoft YaHei",sans-serif}
+main{max-width:990px;margin:auto;padding:5vh 24px}header{border-bottom:1px solid #c9d9da;display:flex;align-items:center;gap:12px;padding-bottom:16px}header img{width:36px}strong{font-size:23px}header a{margin-left:auto;background:#006c64;color:white;padding:8px 18px;border-radius:7px}
+h1{margin:32px 0 0;font-size:29px}p{margin:5px 0 24px;color:#516b73}section{display:grid;gap:13px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}a{text-decoration:none;color:#006c64}section a{background:white;border:1px solid #d5e1e1;border-radius:10px;padding:20px;font-size:18px;font-weight:bold}section a:hover{border-color:#008379;box-shadow:0 3px 9px #16313712}small{display:block;font-size:14px;font-weight:400;color:#516b73;margin-top:6px}aside{background:#fff4df;color:#7b4516;margin:20px 0;padding:15px;border-left:4px solid #da902f}footer{display:flex;flex-wrap:wrap;gap:18px}
+</style>
+<main><header><img src="public/favicon.svg" alt=""><strong>PanelMind</strong>本地导航<a href="http://127.0.0.1:18761/">进入工作台 ↗</a></header>
+<h1>控制柜设计与资料</h1><p>请先在文件夹中双击 <b>PanelMind.cmd</b> 启动服务，再进入工作台。换工程前先保存当前设计。</p>
+<section>
+<a href="元器件库/">元器件库<small>分类目录、自定义件和物料价格表</small></a>
+<a href="原始资料/厂家CAD/">厂家 CAD<small>施耐德、明纬、正泰及下载索引</small></a>
+<a href="原始资料/">原始资料<small>宏文件、说明书、模板及 I/O 表</small></a>
+<a href="examples/">示例工程<small>在工作台内打开 .panelmind 文件</small></a>
+<a href="docs/功能检查记录.md">功能检查记录<small>通过项、使用限制与测试方法</small></a>
+<a href="docs/PanelMind修改意见与验收清单.md">开发修改意见<small>问题复现步骤和验收条件</small></a>
+</section>
+<aside>生产前请复核线槽规格、超长导轨、跨门走线和线材用量。当前报价和下料表采用不同的线长余量。</aside>
+<footer><a href="README.md">目录说明</a><a href="docs/qa/分屏.png">分屏预览</a><a href="src/">源代码</a><a href="tests/">测试</a><a href="scripts/">维护工具</a><a href="backups/">整理前备份</a></footer></main></html>

@@ -1,0 +1,768 @@
+import { faces } from "../core/model.js";
+import { wireInfo } from "../core/engineering.js";
+import { real } from "../engine/route.js";
+
+const r1 = (n) => Math.round(n * 10) / 10;
+
+const escHtml = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+const csvCell = (v) =>
+  '"' +
+  String(v ?? "")
+    .replace(/^[=+@\-]/, "'$&")
+    .replaceAll('"', '""') +
+  '"';
+
+export function downloadText(filename, content, mime = "text/plain;charset=utf-8") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+export function buildStockCutPlan(p, stockLen = 2000, kerf = 5) {
+  const groups = new Map();
+  for (const o of p.items) {
+    if (o.kind !== "rail" && o.kind !== "duct") continue;
+    const sec = Math.round(Math.min(o.w, o.h));
+    const type = o.kind === "rail" ? "导轨" : "线槽";
+    const key = `${o.kind}|${sec}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        type,
+        size: `${sec} mm`,
+        keyLabel: o.kind === "rail" ? `TS35 导轨 (${sec} mm)` : `PVC 线槽 (${sec} mm)`,
+        pieces: [],
+      });
+    }
+    groups.get(key).pieces.push(Math.round(Math.max(o.w, o.h)));
+  }
+
+  const out = [];
+  for (const g of groups.values()) {
+    const sorted = [...g.pieces].sort((a, b) => b - a);
+    const bars = [];
+    for (const len of sorted) {
+      let targetBar = bars.find((b) => {
+        const extraKerf = b.cuts.length > 0 ? kerf : 0;
+        return b.remaining >= len + extraKerf;
+      });
+      if (!targetBar) {
+        targetBar = { barNo: bars.length + 1, cuts: [], used: 0, remaining: Math.max(stockLen, len) };
+        bars.push(targetBar);
+      }
+      const cutCost = targetBar.cuts.length > 0 ? len + kerf : len;
+      targetBar.cuts.push(len);
+      targetBar.used += len;
+      targetBar.remaining = Math.max(0, targetBar.remaining - cutCost);
+    }
+    const schedule = bars.map((b) => ({
+      barNo: b.barNo,
+      cuts: b.cuts,
+      used: b.used,
+      scrap: b.remaining,
+    }));
+    const totalLength = sorted.reduce((s, n) => s + n, 0);
+    const totalStock = bars.reduce((s, b) => s + Math.max(stockLen, b.used), 0);
+    const utilizationPct = totalStock ? Math.min(100, Math.round((totalLength / totalStock) * 1000) / 10) : 0;
+    out.push({
+      type: g.type,
+      size: g.size,
+      keyLabel: g.keyLabel,
+      pieces: sorted,
+      barsNeeded: bars.length,
+      totalLength,
+      utilizationPct,
+      schedule,
+    });
+  }
+  return out;
+}
+
+export function exportMultiCabinetBomCsv(projectName, cabinets) {
+  const merged = new Map();
+  for (const cab of cabinets) {
+    for (const r of buildBomSummary(cab)) {
+      const key = `${r.cat}|${r.brand}|${r.model}`;
+      if (!merged.has(key)) {
+        merged.set(key, {
+          cat: r.cat,
+          brand: r.brand,
+          model: r.model,
+          name: r.name,
+          qty: 0,
+          mmSum: 0,
+          isMat: r.dims.startsWith("合计 "),
+          dims: r.dims,
+          tags: [],
+          faces: new Set(),
+        });
+      }
+      const m = merged.get(key);
+      m.qty += r.qty;
+      if (m.isMat) {
+        const num = parseInt(r.dims.replace(/[^\d]/g, ""), 10) || 0;
+        m.mmSum += num;
+      }
+      m.tags.push(`${cab.name}:[${r.tags}]`);
+      r.face.split("/").forEach((f) => f && m.faces.add(f));
+    }
+  }
+  const rows = [
+    ["序号", "类别", "品牌", "型号/规格", "名称", "整项目总数量", "尺寸/总长", "所属机柜与位号", "安装面"],
+    ...[...merged.values()].map((m, idx) => [
+      idx + 1,
+      m.cat,
+      m.brand,
+      m.model,
+      m.name,
+      m.qty,
+      m.isMat ? `合计 ${m.mmSum} mm (约 ${Math.ceil(m.mmSum / 2000)} 根2m料)` : m.dims,
+      m.tags.join("；"),
+      [...m.faces].join("/"),
+    ]),
+  ];
+  const csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+  downloadText(`${projectName || "成套工程"}_多柜合并采购清单.csv`, csv, "text/csv;charset=utf-8");
+}
+
+export function buildBomSummary(p) {
+  const groups = new Map();
+  for (const o of p.items) {
+    const isMaterial = !real(o);
+    const key = isMaterial
+      ? `${o.kind}|${Math.min(o.w, o.h)}`
+      : `${o.brand || ""}|${o.model || o.name}|${o.cat || ""}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        cat: isMaterial ? (o.kind === "rail" ? "导轨" : "线槽") : o.cat || o.name,
+        brand: isMaterial ? "通用辅材" : o.brand || "",
+        model: isMaterial
+          ? `${o.kind === "rail" ? "TS35 导轨" : "PVC 走线槽"} (${Math.min(o.w, o.h)} mm)`
+          : o.model || o.name,
+        name: o.name,
+        dims: `${o.w}×${o.h}${o.d ? "×" + o.d : ""}`,
+        qty: 0,
+        totalLengthMm: 0,
+        tags: [],
+        faces: new Set(),
+        isMaterial,
+      });
+    }
+    const g = groups.get(key);
+    g.qty += 1;
+    if (isMaterial) g.totalLengthMm += Math.max(o.w, o.h);
+    g.tags.push(o.tag);
+    g.faces.add(faces[o.face]);
+  }
+  return [...groups.values()].map((g, idx) => ({
+    index: idx + 1,
+    cat: g.cat,
+    brand: g.brand,
+    model: g.model,
+    name: g.name,
+    dims: g.isMaterial ? `合计 ${Math.round(g.totalLengthMm)} mm` : g.dims + " mm",
+    qty: g.qty,
+    tags: g.tags.join(", "),
+    face: [...g.faces].join("/"),
+  }));
+}
+
+export function buildCutList(p, routes, allowance = 60) {
+  const byKey = new Map(p.items.map((o) => [o.key, o]));
+  const desc = (end) => {
+    const o = byKey.get(end.key);
+    return o ? `${o.tag}/${o.pins?.[end.i]?.[0] || end.i}` : "?";
+  };
+  return routes.map((r, idx) => {
+    const [roleName, colorName] = wireInfo(r.l);
+    const gauge = r.l.gauge || (["power", "redL", "earth", "l1", "l2", "l3"].includes(r.l.role) ? "2.5 mm²" : "1.0 mm²");
+    const wireNo = r.l.wireNo || `W${101 + idx}`;
+    const netLen = r.path ? r.length : 0;
+    const cutLen = r.path ? netLen + allowance : 0;
+    return {
+      index: idx + 1,
+      wireNo,
+      from: desc(r.l.a),
+      to: desc(r.l.b),
+      face: r.crossDoor ? "跨门(板↔门)" : faces[r.face],
+      roleName,
+      colorName,
+      colorHex: r.color,
+      gauge,
+      status: r.path ? (r.crossDoor ? "跨门过线" : "已入槽") : "未入槽",
+      planeLen: netLen,
+      netLen,
+      allowance,
+      cutLen,
+      segments: r.segments || null,
+    };
+  });
+}
+
+export function buildDrillTable(p) {
+  const holes = [];
+  let idx = 1;
+  const status = "待复核(程序推算)";
+  // 4 corners of mounting plate
+  for (const [label, x, y] of [
+    ["安装板左下固定孔", 12, p.h - 12],
+    ["安装板右下固定孔", p.w - 12, p.h - 12],
+    ["安装板左上固定孔", 12, 12],
+    ["安装板右上固定孔", p.w - 12, 12],
+  ]) {
+    holes.push({ index: idx++, tag: "PLATE", purpose: label, x: r1(x), y: r1(y), dia: "Ø8.5", status });
+  }
+  for (const o of p.items.filter((i) => i.face === 0)) {
+    if (o.kind === "rail" || o.kind === "duct") {
+      const hor = o.w >= o.h;
+      const p1 = hor ? [o.x + 15, o.y + o.h / 2] : [o.x + o.w / 2, o.y + 15];
+      const p2 = hor ? [o.x + o.w - 15, o.y + o.h / 2] : [o.x + o.w / 2, o.y + o.h - 15];
+      holes.push({ index: idx++, tag: o.tag, purpose: `${o.name}起点孔`, x: r1(p1[0]), y: r1(p1[1]), dia: "Ø4.5", status });
+      holes.push({ index: idx++, tag: o.tag, purpose: `${o.name}终点孔`, x: r1(p2[0]), y: r1(p2[1]), dia: "Ø4.5", status });
+    } else if (o.h > 130 || ["变频器", "软启动器", "伺服步进"].includes(o.cat)) {
+      holes.push({ index: idx++, tag: o.tag, purpose: `${o.tag} 上安装孔`, x: r1(o.x + o.w / 2), y: r1(o.y + 8), dia: "Ø5.5", status });
+      holes.push({ index: idx++, tag: o.tag, purpose: `${o.tag} 下安装孔`, x: r1(o.x + o.w / 2), y: r1(o.y + o.h - 8), dia: "Ø5.5", status });
+    }
+  }
+  return holes;
+}
+
+export function exportBomCsv(p) {
+  const summary = buildBomSummary(p);
+  const rows = [
+    ["序号", "类别", "品牌", "型号/规格", "名称", "数量", "尺寸/长度", "包含位号", "安装面"],
+    ...summary.map((r) => [r.index, r.cat, r.brand, r.model, r.name, r.qty, r.dims, r.tags, r.face]),
+  ];
+  const csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+  downloadText(`${p.name}_元器件采购清单.csv`, csv, "text/csv;charset=utf-8");
+}
+
+export function exportCutListCsv(p, routes, allowance = 60) {
+  const list = buildCutList(p, routes, allowance);
+  const rows = [
+    ["序号", "线号/号码管", "起点", "终点", "安装面", "回路用途", "线色", "选定线径", "路径状态", "三维净长 mm", `参考下料(含余量${allowance}) mm`],
+    ...list.map((r) => [
+      r.index,
+      r.wireNo,
+      r.from,
+      r.to,
+      r.face,
+      r.roleName,
+      r.colorName,
+      r.gauge,
+      r.status,
+      r.netLen || "",
+      r.cutLen || "",
+    ]),
+  ];
+  const csv = "\uFEFF" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+  downloadText(`${p.name}_加工下料与线号表.csv`, csv, "text/csv;charset=utf-8");
+}
+
+// --- Minimal AutoCAD ASCII DXF Builder (R12/2000 compatible) ---
+function createDxf() {
+  const entities = [];
+  const layers = [
+    ["FRAME", 7],
+    ["PLATE", 7],
+    ["DOOR", 5],
+    ["RAIL", 2],
+    ["DUCT", 8],
+    ["DEVICE", 3],
+    ["WIRE", 1],
+    ["HOLE", 6],
+    ["TEXT", 7],
+    ["DIM", 4],
+  ];
+
+  const push = (...pairs) => {
+    for (let i = 0; i < pairs.length; i += 2) {
+      entities.push(String(pairs[i]), String(pairs[i + 1]));
+    }
+  };
+
+  const line = (x1, y1, x2, y2, layer = "PLATE") => {
+    push(0, "LINE", 8, layer, 10, r1(x1), 20, r1(y1), 11, r1(x2), 21, r1(y2));
+  };
+
+  const rect = (x, y, w, h, layer = "DEVICE") => {
+    line(x, y, x + w, y, layer);
+    line(x + w, y, x + w, y + h, layer);
+    line(x + w, y + h, x, y + h, layer);
+    line(x, y + h, x, y, layer);
+  };
+
+  const circle = (cx, cy, r, layer = "HOLE") => {
+    push(0, "CIRCLE", 8, layer, 10, r1(cx), 20, r1(cy), 40, r1(r));
+  };
+
+  const text = (x, y, str, height = 6, layer = "TEXT") => {
+    push(0, "TEXT", 8, layer, 10, r1(x), 20, r1(y), 40, r1(height), 1, String(str || ""));
+  };
+
+  const polyline = (pts, layer = "WIRE") => {
+    for (let i = 1; i < pts.length; i++) {
+      line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], layer);
+    }
+  };
+
+  const build = () => {
+    const out = [
+      "0", "SECTION", "2", "HEADER",
+      "9", "$INSUNITS", "70", "4",
+      "0", "ENDSEC",
+      "0", "SECTION", "2", "TABLES",
+      "0", "TABLE", "2", "LAYER", "70", String(layers.length),
+    ];
+    for (const [name, color] of layers) {
+      out.push("0", "LAYER", "2", name, "70", "0", "62", String(color), "6", "CONTINUOUS");
+    }
+    out.push("0", "ENDTAB", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES");
+    out.push(...entities);
+    out.push("0", "ENDSEC", "0", "EOF");
+    return out.join("\n") + "\n";
+  };
+
+  return { line, rect, circle, text, polyline, build };
+}
+
+export function generateLayoutDxf(p, routes) {
+  const d = createDxf();
+  const sheetW = p.w + p.width + 240;
+  const sheetH = Math.max(p.h, p.height) + 180;
+
+  // Outer drawing border & title block
+  d.rect(0, 0, sheetW, sheetH, "FRAME");
+  d.rect(10, 10, sheetW - 20, sheetH - 20, "FRAME");
+  d.rect(sheetW - 280, 10, 270, 55, "FRAME");
+  d.text(sheetW - 270, 48, `PanelMind Layout: ${p.name}`, 8, "TEXT");
+  d.text(sheetW - 270, 32, `Cabinet: ${p.width}x${p.height}x${p.depth} mm`, 6, "TEXT");
+  d.text(sheetW - 270, 18, `Plate: ${p.w}x${p.h} mm`, 6, "TEXT");
+
+  // Left view: Mounting Plate (face 0)
+  const px0 = 50;
+  const py0 = 90;
+  d.text(px0, py0 + p.h + 24, `1. Mounting Plate (${p.w} x ${p.h} mm)`, 10, "TEXT");
+  d.rect(px0, py0, p.w, p.h, "PLATE");
+  // 4 mounting holes
+  for (const hx of [px0 + 12, px0 + p.w - 12]) {
+    for (const hy of [py0 + 12, py0 + p.h - 12]) {
+      d.circle(hx, hy, 4, "HOLE");
+    }
+  }
+  const toDxfY0 = (y) => py0 + (p.h - y);
+
+  for (const o of p.items.filter((i) => i.face === 0)) {
+    const x = px0 + o.x;
+    const y = toDxfY0(o.y + o.h);
+    const layer = o.kind === "rail" ? "RAIL" : o.kind === "duct" ? "DUCT" : "DEVICE";
+    d.rect(x, y, o.w, o.h, layer);
+    if (real(o)) {
+      d.text(x + 2, y + o.h + 3, o.tag, 5, "TEXT");
+      if (o.w >= 25) d.text(x + 2, y + o.h / 2, (o.model || "").slice(0, 16), 3.5, "TEXT");
+    }
+  }
+
+  for (const r of routes) {
+    if (r.face !== 0 || !r.path) continue;
+    d.polyline(r.path.map(([x, y]) => [px0 + x, toDxfY0(y)]), "WIRE");
+  }
+
+  // Export DIN rail-to-duct vertical clearance dimensions onto DIM layer
+  const rails0 = p.items.filter((i) => i.face === 0 && i.kind === "rail");
+  const hDucts = p.items.filter((i) => i.face === 0 && i.kind === "duct" && i.w > i.h);
+  for (const r of rails0) {
+    const above = hDucts
+      .filter((du) => du.y + du.h <= r.y + 1 && Math.min(r.x + r.w, du.x + du.w) > Math.max(r.x, du.x))
+      .sort((a, b) => b.y - a.y)[0];
+    if (above) {
+      const gap = r1(r.y - (above.y + above.h));
+      const lx = px0 + r.x + Math.min(40, r.w * 0.25);
+      const yTop = toDxfY0(above.y + above.h);
+      const yBot = toDxfY0(r.y);
+      d.line(lx, yTop, lx, yBot, "DIM");
+      d.text(lx + 3, (yTop + yBot) / 2, `${gap}mm`, 4, "DIM");
+    }
+    const below = hDucts
+      .filter((du) => du.y >= r.y + r.h - 1 && Math.min(r.x + r.w, du.x + du.w) > Math.max(r.x, du.x))
+      .sort((a, b) => a.y - b.y)[0];
+    if (below) {
+      const gap = r1(below.y - (r.y + r.h));
+      const lx = px0 + r.x + r.w - Math.min(40, r.w * 0.25);
+      const yTop = toDxfY0(r.y + r.h);
+      const yBot = toDxfY0(below.y);
+      d.line(lx, yTop, lx, yBot, "DIM");
+      d.text(lx + 3, (yTop + yBot) / 2, `${gap}mm`, 4, "DIM");
+    }
+  }
+
+  // Right view: Cabinet & Front Door Cutouts (face 1)
+  const dx0 = px0 + p.w + 100;
+  const dy0 = 90;
+  d.text(dx0, dy0 + p.height + 24, `2. Front Door & Cutout (${p.width} x ${p.height} x ${p.depth} mm)`, 10, "TEXT");
+  d.rect(dx0, dy0, p.width, p.height, "DOOR");
+  const toDxfY1 = (y) => dy0 + (p.height - y);
+
+  for (const o of p.items.filter((i) => i.face === 1)) {
+    const cx = dx0 + o.x + o.w / 2;
+    const cy = toDxfY1(o.y + o.h / 2);
+    if (o.cat === "按钮指示" || /^XB2B/.test(o.model || "")) {
+      d.circle(cx, cy, 11.25, "HOLE"); // Ø22.5 mm standard cutout
+      d.line(cx - 15, cy, cx + 15, cy, "DIM");
+      d.line(cx, cy - 15, cx, cy + 15, "DIM");
+      d.text(cx - 10, cy + 14, `${o.tag} D22.5`, 4.5, "TEXT");
+    } else {
+      const rx = dx0 + o.x;
+      const ry = toDxfY1(o.y + o.h);
+      d.rect(rx, ry, o.w, o.h, "HOLE");
+      d.text(rx + 3, ry + o.h + 4, `${o.tag} (${o.w}x${o.h})`, 5, "TEXT");
+    }
+  }
+
+  return d.build();
+}
+
+export function generateSchematicDxf(p, routes) {
+  const d = createDxf();
+  const realItems = p.items.filter(real);
+  const cols = Math.max(4, realItems.length);
+  const colW = 70;
+  const margin = 40;
+  const sheetW = margin * 2 + cols * colW;
+  const sheetH = 340;
+
+  d.rect(0, 0, sheetW, sheetH, "FRAME");
+  d.rect(10, 10, sheetW - 20, sheetH - 20, "FRAME");
+  d.text(20, sheetH - 26, `PanelMind Schematic: ${p.name}`, 9, "TEXT");
+
+  // Top power buses: L1, L2, L3, N, PE, +24V, 0V
+  const buses = ["L1", "L2", "L3", "N", "PE", "+24V", "0V"];
+  const busY = (i) => sheetH - 45 - i * 10;
+  buses.forEach((b, i) => {
+    d.line(30, busY(i), sheetW - 30, busY(i), "WIRE");
+    d.text(14, busY(i) - 2, b, 4.5, "TEXT");
+  });
+
+  // Sort items functionally
+  const order = { 断路器: 1, 熔断器: 2, 浪涌保护: 2, 电源: 3, 接触器: 4, 热继电器: 5, 继电器: 6, PLC: 7, 变频器: 8, 端子: 9 };
+  const sorted = [...realItems].sort((a, b) => (order[a.cat] || 9) - (order[b.cat] || 9));
+
+  const pinPos = new Map();
+  sorted.forEach((o, idx) => {
+    const sx = margin + idx * colW + 10;
+    const sy = 120;
+    const sw = 48;
+    const sh = 65;
+    d.rect(sx, sy, sw, sh, "DEVICE");
+    d.text(sx + 2, sy + sh + 6, o.tag, 6, "TEXT");
+    d.text(sx + 2, sy + sh / 2, (o.model || "").slice(0, 10), 3.5, "TEXT");
+    d.text(sx + 2, sy + sh / 2 - 7, o.cat || "", 3.5, "TEXT");
+
+    const pins = o.pins || [];
+    const topPins = pins.filter(([, , py, dir]) => dir === "上" || (!dir && py >= o.h / 2));
+    const botPins = pins.filter(([, , py, dir]) => dir !== "上" && !(!dir && py >= o.h / 2));
+
+    pins.forEach((pin, pi) => {
+      const isTop = topPins.includes(pin);
+      const list = isTop ? topPins : botPins;
+      const li = list.indexOf(pin);
+      const px = sx + ((li + 0.5) * sw) / Math.max(1, list.length);
+      const py = isTop ? sy + sh + 10 : sy - 10;
+      d.line(px, isTop ? sy + sh : sy, px, py, "DEVICE");
+      d.text(px - 2, isTop ? sy + sh + 2 : sy - 5, pin[0], 2.5, "TEXT");
+      pinPos.set(`${o.key}:${pi}`, [px, py, isTop]);
+    });
+  });
+
+  // Draw schematic orthogonal connections with wire numbers
+  routes.forEach((r, idx) => {
+    const a = pinPos.get(`${r.l.a.key}:${r.l.a.i}`);
+    const b = pinPos.get(`${r.l.b.key}:${r.l.b.i}`);
+    if (!a || !b) return;
+    const laneY = a[2] && b[2] ? 215 + (idx % 8) * 5 : 95 - (idx % 8) * 5;
+    d.polyline(
+      [
+        [a[0], a[1]],
+        [a[0], laneY],
+        [b[0], laneY],
+        [b[0], b[1]],
+      ],
+      "WIRE",
+    );
+    const midX = (a[0] + b[0]) / 2;
+    d.text(midX - 6, laneY + 1.5, r.l.wireNo || `W${101 + idx}`, 3.5, "TEXT");
+  });
+
+  return d.build();
+}
+
+export function generatePdfReportHtml(p, routes) {
+  const bom = buildBomSummary(p);
+  const cuts = buildCutList(p, routes);
+  const drills = buildDrillTable(p);
+  const stockPlan = buildStockCutPlan(p, 2000);
+  const realItems = p.items.filter(real);
+  const byKey = new Map(p.items.map((o) => [o.key, o]));
+  const today = new Date().toISOString().slice(0, 10);
+
+  const termRows = [];
+  for (const t of realItems.filter((o) => o.kind === "terminal" || o.cat === "端子" || o.cat === "汇流排")) {
+    (t.pins || []).forEach(([pinName], idx) => {
+      const r = routes.find((rt) => (rt.l.a.key === t.key && rt.l.a.i === idx) || (rt.l.b.key === t.key && rt.l.b.i === idx));
+      const otherEnd = r ? (r.l.a.key === t.key && r.l.a.i === idx ? r.l.b : r.l.a) : null;
+      const otherObj = otherEnd ? byKey.get(otherEnd.key) : null;
+      termRows.push({
+        tag: t.tag,
+        pinName,
+        wireNo: r ? r.l.wireNo || "-" : "备用",
+        from: otherObj ? `${otherObj.tag}/${otherObj.pins?.[otherEnd.i]?.[0] || ""}` : "-",
+        ext: r ? `EXT-${t.tag}-${pinName}` : "现场预留",
+      });
+    });
+  }
+
+  // Build Layout SVG
+  const plateSvgItems = p.items
+    .filter((o) => o.face === 0)
+    .map((o) => {
+      const fill = o.kind === "rail" ? "#e5d7a3" : o.kind === "duct" ? "#cbd5e1" : "#f8fafc";
+      const stroke = o.kind === "rail" ? "#92400e" : o.kind === "duct" ? "#475569" : "#0f172a";
+      return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="${fill}" stroke="${stroke}" stroke-width="0.9"/>` +
+        (real(o)
+          ? `<text x="${o.x + o.w / 2}" y="${o.y + o.h / 2 + 2}" text-anchor="middle" font-size="6.5" font-weight="bold" fill="#0f172a">${escHtml(o.tag)}</text>`
+          : "");
+    })
+    .join("");
+  const plateSvgWires = routes
+    .filter((r) => r.face === 0 && r.path)
+    .map((r) => `<polyline points="${r.path.map((pt) => pt.join(",")).join(" ")}" fill="none" stroke="${r.color}" stroke-width="1.6"/>`)
+    .join("");
+
+  // Build Door SVG
+  const doorSvgItems = p.items
+    .filter((o) => o.face === 1)
+    .map((o) => {
+      const cx = o.x + o.w / 2,
+        cy = o.y + o.h / 2;
+      if (o.cat === "按钮指示" || /^XB2B/.test(o.model || "")) {
+        return `<circle cx="${cx}" cy="${cy}" r="11.25" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.2"/>
+          <text x="${cx}" y="${cy + 18}" text-anchor="middle" font-size="7" fill="#111">${escHtml(o.tag)} Ø22.5</text>`;
+      }
+      return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
+        <text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="7.5" fill="#0c4a6e">${escHtml(o.tag)} (${o.w}×${o.h})</text>`;
+    })
+    .join("");
+
+  // Build EPLAN-style Schematic SVG (Power Distribution + Motor Main + Control)
+  const schW = 1020;
+  const schH = 560;
+  const breakers = realItems.filter((o) => o.cat === "断路器");
+  const psus = realItems.filter((o) => o.cat === "电源");
+  const contactors = realItems.filter((o) => o.cat === "接触器");
+  const thermals = realItems.filter((o) => o.cat === "热继电器");
+
+  const schBus = [
+    ["L1", 56, "#d4a008"],
+    ["L2", 70, "#009944"],
+    ["L3", 84, "#d51e26"],
+    ["N", 98, "#38bdf8"],
+    ["PE", 112, "#16a34a"],
+  ]
+    .map(
+      ([lbl, y, col]) =>
+        `<line x1="40" y1="${y}" x2="980" y2="${y}" stroke="${col}" stroke-width="1.5" ${lbl === "PE" ? 'stroke-dasharray="6 4"' : ""}/>
+         <text x="16" y="${y + 3}" font-size="9" font-weight="bold" fill="${col}">${lbl}</text>`,
+    )
+    .join("");
+
+  const psuSvg = psus[0]
+    ? `<line x1="120" y1="56" x2="120" y2="200" stroke="#d51e26" stroke-width="1.3"/>
+       <line x1="142" y1="98" x2="142" y2="200" stroke="#38bdf8" stroke-width="1.3"/>
+       <rect x="106" y="200" width="84" height="58" fill="#f8fafc" stroke="#0f172a" stroke-width="1.4"/>
+       <line x1="106" y1="258" x2="190" y2="200" stroke="#94a3b8" stroke-width="1"/>
+       <text x="114" y="216" font-size="9" font-weight="bold">AC ~</text>
+       <text x="182" y="250" text-anchor="end" font-size="9" font-weight="bold" fill="#1541b5">DC =</text>
+       <text x="148" y="274" text-anchor="middle" font-size="9" font-weight="bold" fill="#007d78">${escHtml(psus[0].tag)} (${escHtml(psus[0].model)})</text>
+       <line x1="128" y1="258" x2="128" y2="495" stroke="#1541b5" stroke-width="1.4"/>
+       <line x1="168" y1="258" x2="168" y2="515" stroke="#2563eb" stroke-width="1.4"/>
+       <line x1="128" y1="495" x2="980" y2="495" stroke="#1541b5" stroke-width="1.6"/>
+       <line x1="168" y1="515" x2="980" y2="515" stroke="#2563eb" stroke-width="1.6"/>
+       <text x="975" y="490" text-anchor="end" font-size="9" font-weight="bold" fill="#1541b5">+24V DC</text>
+       <text x="975" y="510" text-anchor="end" font-size="9" font-weight="bold" fill="#2563eb">0V DC</text>`
+    : "";
+
+  const motorBranches = contactors
+    .slice(0, 5)
+    .map((km, idx) => {
+      const bx = 280 + idx * 145;
+      const qf = breakers[idx] || breakers[0];
+      const fr = thermals[idx];
+      const poles = [0, 1, 2]
+        .map((i) => {
+          const px = bx + i * 20;
+          return `<circle cx="${px}" cy="${56 + i * 14}" r="2.2" fill="#0f172a"/>
+            <line x1="${px}" y1="${56 + i * 14}" x2="${px}" y2="145" stroke="#0f172a" stroke-width="1.3"/>
+            <line x1="${px - 5}" y1="147" x2="${px}" y2="173" stroke="#0f172a" stroke-width="1.6"/>
+            <line x1="${px}" y1="173" x2="${px}" y2="215" stroke="#0f172a" stroke-width="1.3"/>
+            <line x1="${px - 5}" y1="217" x2="${px}" y2="243" stroke="#0f172a" stroke-width="1.6"/>
+            <line x1="${px}" y1="243" x2="${px}" y2="285" stroke="#0f172a" stroke-width="1.3"/>
+            <polyline points="${px},285 ${px},295 ${px - 4},298 ${px + 4},304 ${px - 4},310 ${px},313 ${px},365" fill="none" stroke="#0f172a" stroke-width="1.3"/>
+            <circle cx="${px}" cy="345" r="3.5" fill="#fff" stroke="#0f172a" stroke-width="1.1"/>`;
+        })
+        .join("");
+      return `${poles}
+        <text x="${bx - 8}" y="164" text-anchor="end" font-size="9" font-weight="bold" fill="#b91c1c">${escHtml(qf?.tag || "QF")}</text>
+        <text x="${bx - 8}" y="234" text-anchor="end" font-size="9" font-weight="bold" fill="#007d78">${escHtml(km.tag)}</text>
+        ${fr ? `<text x="${bx - 8}" y="305" text-anchor="end" font-size="9" font-weight="bold" fill="#b45309">${escHtml(fr.tag)}</text>` : ""}
+        <circle cx="${bx + 20}" cy="385" r="18" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5"/>
+        <text x="${bx + 20}" y="384" text-anchor="middle" font-size="10" font-weight="bold">M</text>
+        <text x="${bx + 20}" y="395" text-anchor="middle" font-size="7.5">3~</text>
+        <text x="${bx + 44}" y="390" font-size="8.5" font-weight="bold">M${idx + 1}</text>`;
+    })
+    .join("");
+
+  const schNodes = schBus + psuSvg + motorBranches;
+  const schWires = "";
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>${escHtml(p.name)} - 工程图纸与清单一览</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm; }
+  body { font-family: "Microsoft YaHei UI", Arial, sans-serif; color: #111827; margin: 0; padding: 16px; }
+  .page { page-break-after: always; margin-bottom: 24px; border: 1.5px solid #1e293b; padding: 14px; }
+  .page:last-child { page-break-after: auto; }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #007d78; padding-bottom: 6px; margin-bottom: 12px; }
+  .hdr h2 { margin: 0; font-size: 16px; color: #0f172a; }
+  .hdr span { font-size: 12px; color: #475569; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th, td { border: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; }
+  .drawings { display: flex; gap: 18px; align-items: flex-start; }
+  .drawings > div { flex: 1; text-align: center; }
+  svg { max-width: 100%; max-height: 460px; border: 1px solid #cbd5e1; background: #fff; }
+  .bar { margin-bottom: 12px; }
+  .warn-box { background: #fef2f2; border: 1.5px solid #dc2626; color: #991b1b; padding: 7px 10px; border-radius: 4px; font-size: 11px; font-weight: 600; margin: 8px 0; }
+  @media print { .bar { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button onclick="window.print()" style="padding:8px 18px;background:#007d78;color:#fff;border:0;border-radius:5px;cursor:pointer;font-size:14px;">打印 / 另存为 PDF</button>
+  </div>
+
+  <div class="page">
+    <div class="hdr">
+      <h2>01 · 电气控制柜图纸集 · 采购元器件清单 (BOM)</h2>
+      <span>项目：${escHtml(p.name)} ｜ 柜体：${p.width}×${p.height}×${p.depth} mm ｜ 安装板：${p.w}×${p.h} mm ｜ 日期：${today}</span>
+    </div>
+    <table>
+      <thead><tr><th>序号</th><th>类别</th><th>品牌</th><th>型号/规格</th><th>名称</th><th>数量</th><th>尺寸/总长</th><th>位号</th><th>安装面</th></tr></thead>
+      <tbody>${bom
+        .map(
+          (r) =>
+            `<tr><td>${r.index}</td><td>${escHtml(r.cat)}</td><td>${escHtml(r.brand)}</td><td>${escHtml(r.model)}</td><td>${escHtml(r.name)}</td><td>${r.qty}</td><td>${escHtml(r.dims)}</td><td>${escHtml(r.tags)}</td><td>${escHtml(r.face)}</td></tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+  </div>
+
+  <div class="page">
+    <div class="hdr">
+      <h2>02 · 安装板布置图、柜门开孔图 & 数控钻孔坐标表</h2>
+      <span>安装板 ${p.w}×${p.h} mm ｜ 前门 ${p.width}×${p.height} mm（单位：mm，原点为左上角）</span>
+    </div>
+    <div class="drawings">
+      <div>
+        <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">安装板布置与沿槽走线</div>
+        <svg viewBox="-12 -12 ${p.w + 24} ${p.h + 24}" style="max-height:280px;">
+          <rect x="0" y="0" width="${p.w}" height="${p.h}" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/>
+          ${plateSvgItems}${plateSvgWires}
+        </svg>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">柜门开孔参考图</div>
+        <svg viewBox="-12 -12 ${p.width + 24} ${p.height + 24}" style="max-height:280px;">
+          <rect x="0" y="0" width="${p.width}" height="${p.height}" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
+          ${doorSvgItems}
+        </svg>
+      </div>
+    </div>
+    <div style="font-size:12px;font-weight:bold;margin:8px 0 4px;">安装板数控加工钻孔坐标（共 ${drills.length} 孔位 — 程序推算仅供参考）</div>
+    <div class="warn-box">⚠ 数控加工风险提示：当前孔位由程序按安装板边距/导轨端点/器件外框推算生成，尚未关联原厂安装孔 CAD 数据。禁止直接导入 CNC 批量钻孔，加工前请按原厂手册逐项复核！</div>
+    <table>
+      <thead><tr><th>序号</th><th>关联位号</th><th>孔位说明</th><th>X (mm)</th><th>Y (mm)</th><th>孔径</th><th>数据状态</th></tr></thead>
+      <tbody>${drills
+        .map((h) => `<tr><td>${h.index}</td><td>${escHtml(h.tag)}</td><td>${escHtml(h.purpose)}</td><td>${h.x}</td><td>${h.y}</td><td>${h.dia}</td><td style="color:#b45309;font-weight:600;">${escHtml(h.status || "待复核")}</td></tr>`)
+        .join("")}</tbody>
+    </table>
+  </div>
+
+  <div class="page">
+    <div class="hdr">
+      <h2>03 · 电气原理图（自动生成供审阅）</h2>
+      <span>器件数：${realItems.length} ｜ 连接数：${routes.length}</span>
+    </div>
+    <svg viewBox="0 0 ${schW} ${schH}" style="width:100%;max-height:480px;">
+      <line x1="20" y1="26" x2="${schW - 20}" y2="26" stroke="#111" stroke-width="1.5"/>
+      <text x="22" y="22" font-size="8" font-weight="bold">L1 / L2 / L3 / N / PE</text>
+      <line x1="20" y1="42" x2="${schW - 20}" y2="42" stroke="#1541b5" stroke-width="1.5"/>
+      <text x="22" y="38" font-size="8" font-weight="bold" fill="#1541b5">+24V / 0V DC</text>
+      ${schNodes}${schWires}
+    </svg>
+  </div>
+
+  <div class="page">
+    <div class="hdr">
+      <h2>04 · 端子排接线与外部电缆清册</h2>
+      <span>端子总点数：${termRows.length}</span>
+    </div>
+    <table>
+      <thead><tr><th>端子排</th><th>柜内来源</th><th>线号</th><th>短接片</th><th>端子号</th><th>外部现场电缆去向</th></tr></thead>
+      <tbody>${termRows
+        .map((t, i) => {
+          const prev = termRows[i - 1];
+          const br = prev && prev.tag === t.tag && ["+24V", "0V", "PE", "N"].includes(t.wireNo) && prev.wireNo === t.wireNo;
+          return `<tr><td>${escHtml(t.tag)}</td><td>${escHtml(t.from)}</td><td><b>${escHtml(t.wireNo)}</b></td><td>${br ? "●═● 短接" : "-"}</td><td>${escHtml(t.pinName)}</td><td>${escHtml(t.ext)}</td></tr>`;
+        })
+        .join("")}</tbody>
+    </table>
+  </div>
+
+  <div class="page">
+    <div class="hdr">
+      <h2>05 · 加工下料与号码管接线表</h2>
+      <span>线数：${cuts.length}（注：三维净长按实算分段路径累加，参考下料长度含剥线压接余量 60 mm）</span>
+    </div>
+    <table>
+      <thead><tr><th>序号</th><th>线号</th><th>起点</th><th>终点</th><th>回路用途</th><th>线色</th><th>线径</th><th>状态</th><th>三维净长 mm</th><th>参考下料 mm</th></tr></thead>
+      <tbody>${cuts
+        .map(
+          (c) =>
+            `<tr><td>${c.index}</td><td><b>${escHtml(c.wireNo)}</b></td><td>${escHtml(c.from)}</td><td>${escHtml(c.to)}</td><td>${escHtml(c.roleName)}</td><td>${escHtml(c.colorName)}</td><td>${escHtml(c.gauge)}</td><td>${escHtml(c.status)}</td><td>${c.planeLen || "-"}</td><td>${c.cutLen || "-"}</td></tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+    <div style="font-size:12px;font-weight:bold;margin:12px 0 4px;">导轨与线槽 2000mm 标准定长套裁下料方案（锯缝 5mm）</div>
+    <table>
+      <thead><tr><th>物料规格</th><th>需求根数 (2m/根)</th><th>总用长 mm</th><th>材料利用率</th><th>单根套裁切割明细</th></tr></thead>
+      <tbody>${stockPlan
+        .map(
+          (s) =>
+            `<tr><td><b>${escHtml(s.keyLabel)}</b></td><td>${s.barsNeeded} 根</td><td>${s.totalLength}</td><td>${s.utilizationPct}%</td><td>${s.schedule.map((b) => `#${b.barNo}: [${b.cuts.join("+")}] 余${b.scrap}`).join("；")}</td></tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+}
