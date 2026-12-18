@@ -2,7 +2,7 @@ node_modules/
 .packages/
 dist/
 backups/
-??/
+视频/
 __pycache__/
 *.py[cod]
 .venv/
@@ -15,7 +15,7 @@ __pycache__/
 *.bak
 *.panelmind
 !examples/*.panelmind
-????/EDZ??.csv
+原始资料/EDZ清单.csv
 library/tmp_*
 Thumbs.db
 .DS_Store
