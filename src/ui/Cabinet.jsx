@@ -1602,7 +1602,7 @@ function viewer(el, pick) {
   };
 }
 
-export default memo(function Cabinet({ p, routes, selected, selectedLineId, paused, pick }) {
+export default memo(function Cabinet({ p, routes, selected, selectedLineId, dragging, pick }) {
   const ref = useRef(),
     api = useRef(),
     fn = useRef();
@@ -1624,10 +1624,21 @@ export default memo(function Cabinet({ p, routes, selected, selectedLineId, paus
     return () => api.current?.dispose();
   }, []);
 
+  const lastPreview = useRef(0);
   useEffect(() => {
-    if (paused) return;
-    api.current?.load(p, routes, selected, selectedLineId, showWireTags);
-  }, [p, routes, selected, selectedLineId, showWireTags, paused]);
+    // Limit cable rebuilds during pointer moves. Always commit the release immediately.
+    const render = () => {
+      lastPreview.current = performance.now();
+      api.current?.load(p, routes, selected, selectedLineId, showWireTags);
+    };
+    const delay = dragging ? lastPreview.current + 50 - performance.now() : 0;
+    if (delay <= 0) {
+      render();
+      return;
+    }
+    const timer = setTimeout(render, delay);
+    return () => clearTimeout(timer);
+  }, [p, routes, selected, selectedLineId, showWireTags, dragging]);
 
   useEffect(() => api.current?.pose(angle, e), [angle, e]);
   useEffect(() => api.current?.setCovers(covers), [covers]);

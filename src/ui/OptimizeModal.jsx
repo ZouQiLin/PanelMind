@@ -17,32 +17,35 @@ export default function OptimizeModal({
 }) {
   return (
     <div className="audit opt-panel">
-      <h3>
-        智能优化与工程分析
-        <span />
-        <button
-          className="save"
-          onClick={() => {
-            const res = autoLayout(p);
-            commit(res.project);
-            swap(0);
-            notice(`已自动分区排布 ${res.summary.placed} 件器件（${res.summary.rows} 排，可 Ctrl+Z 撤销）`);
-          }}
-        >
-          一键自动布局
-        </button>
-        <button
-          className="opt-apply"
-          onClick={() => {
-            const res = autoWireByPotential(p);
-            commit(res.project);
-            notice(`已自动连接 ${res.addedCount} 条同电位及主回路导线`);
-          }}
-        >
-          一键自动连线
-        </button>
-        <button onClick={onClose}>关闭</button>
-      </h3>
+      <div className="modal-head">
+        <div className="modal-title-row">
+          <h3>智能优化与工程分析</h3>
+          <button className="modal-close" onClick={onClose}>关闭</button>
+        </div>
+        <div className="modal-actions">
+          <button
+            className="save"
+            onClick={() => {
+              const res = autoLayout(p);
+              commit(res.project);
+              swap(0);
+              notice(`已自动分区排布 ${res.summary.placed} 件器件（${res.summary.rows} 排，可 Ctrl+Z 撤销）`);
+            }}
+          >
+            一键自动布局
+          </button>
+          <button
+            className="opt-apply"
+            onClick={() => {
+              const res = autoWireByPotential(p);
+              commit(res.project);
+              notice(`已自动连接 ${res.addedCount} 条同电位及主回路导线`);
+            }}
+          >
+            一键自动连线
+          </button>
+        </div>
+      </div>
       <div className="opt-card">
         <b>空间与柜体建议</b>
         <p>
@@ -119,27 +122,36 @@ export default function OptimizeModal({
                 {d.tag}（当前 {d.size}）：经过 {d.wireCount} 根导线 · 占用率 {d.fillPct}% → 推荐 {d.recommended}
               </p>
             ))}
-            {ductStats.some((d) => d.overload) && (
-              <button
-                className="opt-apply"
-                onClick={() => {
-                  const upgraded = {
-                    ...p,
-                    items: p.items.map((o) =>
-                      o.kind === "duct"
-                        ? o.w >= o.h
-                          ? { ...o, h: 40 }
-                          : { ...o, w: 40 }
-                        : o,
-                    ),
-                  };
-                  commit(upgraded);
-                  notice("已将线槽一键加宽至 40 mm");
-                }}
-              >
-                一键加宽全部线槽至 40 mm
-              </button>
-            )}
+            {ductStats.some((d) => d.overload) && (() => {
+              const overloadTags = new Set(ductStats.filter((d) => d.overload).map((d) => d.tag));
+              const maxCur = Math.max(
+                50,
+                ...p.items
+                  .filter((o) => o.kind === "duct" && overloadTags.has(o.tag))
+                  .map((o) => (o.w >= o.h ? o.h : o.w)),
+              );
+              const nextW = Math.max(60, maxCur + 10);
+              return (
+                <button
+                  className="opt-apply"
+                  onClick={() => {
+                    const upgraded = {
+                      ...p,
+                      items: p.items.map((o) => {
+                        if (o.kind !== "duct" || !overloadTags.has(o.tag)) return o;
+                        return o.w >= o.h
+                          ? { ...o, h: Math.max(o.h, nextW), d: Math.max(o.d || 50, nextW) }
+                          : { ...o, w: Math.max(o.w, nextW), d: Math.max(o.d || 50, nextW) };
+                      }),
+                    };
+                    commit(upgraded);
+                    notice(`已将超载线槽一键加宽至 ${nextW} mm`);
+                  }}
+                >
+                  一键加宽超载线槽至 {nextW} mm
+                </button>
+              );
+            })()}
           </>
         ) : (
           <p>当前安装板暂无线槽，可点击上方「一键自动布局」生成。</p>

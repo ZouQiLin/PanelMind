@@ -1,13 +1,43 @@
-import sys, json, hashlib, re
+import sys, os, json, hashlib, re
 from pathlib import Path
 import xml.etree.ElementTree as ET
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT/'.packages'))
+
+FROZEN = getattr(sys, 'frozen', False)
+def _default_data_root():
+    if os.environ.get('PANELMIND_DATA_DIR'):
+        return Path(os.environ['PANELMIND_DATA_DIR'])
+    if not FROZEN:
+        return ROOT
+    exe_data = Path(sys.executable).resolve().parent / 'PanelMindData'
+    try:
+        exe_data.mkdir(parents=True, exist_ok=True)
+        probe = exe_data / '.write_test'
+        probe.write_text('ok', encoding='utf8')
+        probe.unlink(missing_ok=True)
+        return exe_data
+    except OSError:
+        local_app = Path(os.environ.get('LOCALAPPDATA') or (Path.home() / 'AppData' / 'Local'))
+        return local_app / 'PanelMind'
+
+
+if FROZEN:
+    ROOT = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+else:
+    ROOT = Path(__file__).resolve().parent.parent
+    pkg_dir = ROOT / '.packages'
+    if pkg_dir.is_dir():
+        sys.path.insert(0, str(pkg_dir))
+DATA_ROOT = _default_data_root()
+
 import py7zr
 from py7zr.io import BytesIOFactory
 
-CACHE = ROOT/'library'
-CACHE.mkdir(exist_ok=True)
+CACHE = ROOT / 'library'
+DATA_CACHE = DATA_ROOT / 'library'
+if DATA_ROOT != ROOT:
+    DATA_CACHE.mkdir(parents=True, exist_ok=True)
+if not FROZEN:
+    CACHE.mkdir(exist_ok=True)
 
 def parse(src):
     factory = BytesIOFactory(16000000)
@@ -23,7 +53,8 @@ def parse(src):
         if not path.lower().endswith('.xml'):
             if not data.startswith((b'\x89PNG',b'\xff\xd8')): continue
             name=hashlib.sha256(data).hexdigest()+Path(path).suffix.lower()
-            (CACHE/name).write_bytes(data)
+            DATA_CACHE.mkdir(parents=True, exist_ok=True)
+            (DATA_CACHE/name).write_bytes(data)
             pics[Path(path).name.lower()]='/library/'+name
             continue
         root=ET.fromstring(data)

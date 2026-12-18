@@ -27,11 +27,12 @@ export default function ExportCenterModal({
 }) {
   return (
     <div className="audit opt-panel">
-      <h3>
-        一键工程交付中心
-        <span />
-        <button onClick={onClose}>关闭</button>
-      </h3>
+      <div className="modal-head">
+        <div className="modal-title-row">
+          <h3>一键工程交付中心</h3>
+          <button className="modal-close" onClick={onClose}>关闭</button>
+        </div>
+      </div>
       <div className="action-grid">
         <button
           className="opt-card"

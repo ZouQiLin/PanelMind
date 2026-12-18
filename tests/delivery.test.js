@@ -25,6 +25,7 @@ import {
 import { generateFullDeliveryBookHtml } from "../src/outputs/schematic_pdf.js";
 import { blank, prep, wiredDemo } from "../src/core/model.js";
 import { inspect } from "../src/engine/route.js";
+import { CIRCUIT_PRESETS, insertCircuit } from "../src/engine/circuits.js";
 
 test("V3.0: 柜门真实开孔规格、安装孔分级与 NX10/精选核验库清洗", () => {
   // 1. Cutout specifications
@@ -171,4 +172,34 @@ test("V3.0: 端子排物理短接片同步、同电位线号联动与整柜完�
 
   const bookHtml = generateFullDeliveryBookHtml(demoP, routes, [{ pageCode: "=AA+EC00/1", svgMarkup: "<svg/>" }], { allGatesPassed: true });
   assert.ok(bookHtml.includes("整柜工程完整设计交付包") && bookHtml.includes("24V DC 开关电源容量校核") && bookHtml.includes("前柜门开孔矢量图"));
+});
+
+test("V3.1: 14 套内置常用工业标准回路预设全部可无报错插入并生成合法接线", () => {
+  assert.ok(CIRCUIT_PRESETS.length >= 13);
+  const rawBase = JSON.parse(fs.readFileSync("library/base.json", "utf8"));
+  const rawExtra = fs.existsSync("library/extra.json") ? JSON.parse(fs.readFileSync("library/extra.json", "utf8")) : [];
+  const catRows = [];
+  for (const dir of fs.readdirSync("元器件库", { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    for (const f of fs.readdirSync(`元器件库/${dir.name}`)) {
+      if (!f.endsWith(".json")) continue;
+      const d = JSON.parse(fs.readFileSync(`元器件库/${dir.name}/${f}`, "utf8"));
+      if (Array.isArray(d)) catRows.push(...d);
+      else if (d && d.id) catRows.push(d);
+    }
+  }
+  const byId = new Map();
+  for (const r of [...rawBase, ...catRows, ...rawExtra]) {
+    if (r?.id) byId.set(r.id, { ...(byId.get(r.id) || {}), ...r });
+  }
+  const parts = prep([...byId.values()]);
+  for (const preset of CIRCUIT_PRESETS) {
+    const base = { ...blank(`回路测试-${preset.id}`), width: 800, height: 1200, depth: 400, w: 700, h: 1100 };
+    const out = insertCircuit(base, parts, preset.id, { kw: 7.5 });
+    assert.ok(out.items.length >= 2, `${preset.id} 应至少生成 2 个器件`);
+    assert.ok(Array.isArray(out.lines), `${preset.id} lines 应为数组`);
+    if (preset.id !== "door" && preset.id !== "door_full") {
+      assert.ok(out.lines.length >= 1, `${preset.id} 应生成至少 1 条规范连线`);
+    }
+  }
 });

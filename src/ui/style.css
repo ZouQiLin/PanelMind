@@ -949,8 +949,94 @@ nav {
   margin: 3px;
 }
 .audit h3 {
+  padding: 2px 0 8px;
+  height: auto;
+  min-height: 36px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+.modal-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--edge);
+}
+.modal-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-title-row h3 {
+  margin: 0;
   padding: 0;
-  height: 40px;
+  height: auto;
+  min-height: 0;
+  border: none;
+  font-size: 16px;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex: none;
+}
+.modal-close {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--mut);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--soft);
+  flex: none;
+}
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.modal-actions button {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--soft);
+  color: var(--fg);
+  line-height: 1.2;
+}
+.modal-actions button.save {
+  background: #007773;
+  color: #fff;
+  border-color: #007773;
+  padding: 6px 14px;
+}
+.modal-actions button.opt-apply {
+  margin-top: 0;
+  background: var(--hover);
+  color: var(--act);
+  border-color: rgba(13, 148, 136, 0.35);
+}
+.circuit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.circuit-tabs button {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--soft);
+  color: var(--mut);
+}
+.circuit-tabs button.active {
+  background: var(--act);
+  color: #fff;
+  border-color: var(--act);
 }
 .colors button {
   height: 23px;
@@ -1177,7 +1263,7 @@ button.part small {
   accent-color: var(--act);
 }
 .opt-panel {
-  width: min(540px, 95vw);
+  width: min(640px, 95vw);
 }
 .opt-card {
   margin-top: 8px;
@@ -1207,6 +1293,10 @@ button.part small {
   display: grid;
   grid-template-columns: 1fr;
   gap: 6px;
+}
+.action-grid.two-col {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
 }
 .action-grid button.opt-card {
   display: block;

@@ -18,11 +18,12 @@ export default function TerminalModal({
 
   return (
     <div className="audit opt-panel">
-      <h3>
-        端子排批量自动生成
-        <span />
-        <button onClick={onClose}>关闭</button>
-      </h3>
+      <div className="modal-head">
+        <div className="modal-title-row">
+          <h3>端子排批量自动生成</h3>
+          <button className="modal-close" onClick={onClose}>关闭</button>
+        </div>
+      </div>
       <div className="opt-card">
         <b>常用工程分组快捷模板（自动匹配系列与短接片）</b>
         <div className="np-spec-pills" style={{ marginTop: 6 }}>

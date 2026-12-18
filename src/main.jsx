@@ -292,6 +292,7 @@ function App({ initial }) {
     [layers, setLayers] = state({ rail: true, duct: true, wire: true, tag: true, dim: true }),
     [libLimit, setLibLimit] = state(60),
     [motorKw, setMotorKw] = state(2.2),
+    [circuitGroup, setCircuitGroup] = state("全部"),
     [customCircuits, setCustomCircuits] = state(loadCustomCircuits),
     [promptText, setPromptText] = state("3台 2.2kW 水泵电机，16路DI，12路DO，4路AI，带7寸触摸屏和工业交换机"),
     [ioText, setIoText] = state(SAMPLE_IO_CSV),
@@ -2407,7 +2408,7 @@ function App({ initial }) {
               routes={routes}
               selected={key}
               selectedLineId={line?.id || null}
-              paused={dragging}
+              dragging={dragging}
               pick={(id) => {
                 if (get(id).face !== face) swap(get(id).face);
                 focus(id);
@@ -2660,45 +2661,59 @@ function App({ initial }) {
         )}
         {circuitOpen && (
           <div className="audit opt-panel">
-            <h3>
-              标准控制回路与自动线号
-              <span />
-              <button
-                className="save"
-                onClick={() => {
-                  commit(assignWireNumbers(p));
-                  notice("已为全部连接自动生成规范线号");
-                }}
-              >
-                一键生成线号
-              </button>
-              <button
-                className="opt-apply"
-                onClick={() => {
-                  const title = prompt("保存当前安装板回路为标准模板", p.name + " 回路");
-                  if (!title?.trim()) return;
-                  const sel = p.items.filter((o) => !rails(o));
-                  if (!sel.length) return notice("当前暂无元件可保存");
-                  setCustomCircuits(saveCustomCircuit(title.trim(), sel, p.lines));
-                  notice(`已保存标准回路模板「${title.trim()}」`);
-                }}
-              >
-                新建/保存模板
-              </button>
-              <button onClick={() => setCircuitOpen(false)}>关闭</button>
-            </h3>
-            <label className="gridchoice" style={{ marginBottom: 8 }}>
-              电机回路功率选型：
-              <select value={motorKw} onChange={(e) => setMotorKw(+e.target.value)}>
-                {[0.75, 1.5, 2.2, 4.0, 7.5, 11, 15].map((kw) => (
-                  <option key={kw} value={kw}>
-                    {kw} kW
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="action-grid">
-              {CIRCUIT_PRESETS.map((c) => (
+            <div className="modal-head">
+              <div className="modal-title-row">
+                <h3>标准控制回路与自动线号（{CIRCUIT_PRESETS.length} 套预置）</h3>
+                <button className="modal-close" onClick={() => setCircuitOpen(false)}>关闭</button>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="save"
+                  onClick={() => {
+                    commit(assignWireNumbers(p));
+                    notice("已为全部连接自动生成规范线号");
+                  }}
+                >
+                  一键生成线号
+                </button>
+                <button
+                  className="opt-apply"
+                  onClick={() => {
+                    const title = prompt("保存当前安装板回路为标准模板", p.name + " 回路");
+                    if (!title?.trim()) return;
+                    const sel = p.items.filter((o) => !rails(o));
+                    if (!sel.length) return notice("当前暂无元件可保存");
+                    setCustomCircuits(saveCustomCircuit(title.trim(), sel, p.lines));
+                    notice(`已保存标准回路模板「${title.trim()}」`);
+                  }}
+                >
+                  新建/保存模板
+                </button>
+                <label className="gridchoice" style={{ marginLeft: "auto" }}>
+                  功率选型：
+                  <select value={motorKw} onChange={(e) => setMotorKw(+e.target.value)}>
+                    {[0.75, 1.5, 2.2, 4.0, 5.5, 7.5, 11, 15, 22, 30].map((kw) => (
+                      <option key={kw} value={kw}>
+                        {kw} kW
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div className="circuit-tabs">
+              {["全部", "电源配电", "电机驱动", "PLC与控制", "安全与辅电", "柜门操作"].map((grp) => (
+                <button
+                  key={grp}
+                  className={circuitGroup === grp ? "active" : ""}
+                  onClick={() => setCircuitGroup(grp)}
+                >
+                  {grp}
+                </button>
+              ))}
+            </div>
+            <div className="action-grid two-col">
+              {CIRCUIT_PRESETS.filter((c) => circuitGroup === "全部" || c.group === circuitGroup).map((c) => (
                 <button
                   key={c.id}
                   className="opt-card"
@@ -2707,12 +2722,16 @@ function App({ initial }) {
                     const warn = nextP._warning;
                     delete nextP._warning;
                     commit(nextP);
-                    if (c.id === "door") swap(1);
+                    if (c.id === "door" || c.id === "door_full") swap(1);
                     else swap(0);
                     notice(warn || `已插入「${c.title}」（已自动避让不重叠）`);
                   }}
                 >
-                  <b>+ {c.title}{c.id === "motor" || c.id === "motor_rev" ? ` (${motorKw} kW)` : ""}</b>
+                  <b>
+                    + {c.title}
+                    {c.kwAware ? ` (${motorKw} kW)` : ""}
+                  </b>
+                  <p style={{ opacity: 0.72, fontSize: 11 }}>{c.group}</p>
                   <p>{c.desc}</p>
                 </button>
               ))}
@@ -2745,11 +2764,12 @@ function App({ initial }) {
         )}
         {aiOpen && (
           <div className="audit opt-panel">
-            <h3>
-              AI / I/O 表一键自动成柜
-              <span />
-              <button onClick={() => setAiOpen(false)}>关闭</button>
-            </h3>
+            <div className="modal-head">
+              <div className="modal-title-row">
+                <h3>AI / I/O 表一键自动成柜</h3>
+                <button className="modal-close" onClick={() => setAiOpen(false)}>关闭</button>
+              </div>
+            </div>
             <div className="opt-card">
               <b>方式一：一句话描述需求（本地智能解析）</b>
               <textarea

@@ -1,0 +1,16 @@
+services:
+  panelmind:
+    build: .
+    container_name: panelmind
+    ports:
+      - "18761:18761"
+    environment:
+      - PANELMIND_HOST=0.0.0.0
+      - PANELMIND_PORT=18761
+      - PANELMIND_DATA_DIR=/app/data
+    volumes:
+      - panelmind_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  panelmind_data:

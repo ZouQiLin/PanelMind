@@ -80,17 +80,20 @@ export default function ProjectManagerModal({
 
   return (
     <div className="audit opt-panel">
-      <h3>
-        本机工程库（磁盘持久化 + 自动备份）
-        <span />
-        <button className="save" disabled={busyId === "__save__"} onClick={handleSaveNow}>
-          {busyId === "__save__" ? "落盘中..." : "立即保存并生成备份"}
-        </button>
-        <button onClick={onExportFile}>导出 .panelmind</button>
-        <button onClick={onImportFileClick}>导入 .panelmind</button>
-        <button onClick={onNewBlank}>新建空白</button>
-        <button onClick={onClose}>关闭</button>
-      </h3>
+      <div className="modal-head">
+        <div className="modal-title-row">
+          <h3>本机工程库（磁盘持久化 + 自动备份）</h3>
+          <button className="modal-close" onClick={onClose}>关闭</button>
+        </div>
+        <div className="modal-actions">
+          <button className="save" disabled={busyId === "__save__"} onClick={handleSaveNow}>
+            {busyId === "__save__" ? "落盘中..." : "立即保存并生成备份"}
+          </button>
+          <button onClick={onExportFile}>导出 .panelmind</button>
+          <button onClick={onImportFileClick}>导入 .panelmind</button>
+          <button onClick={onNewBlank}>新建空白</button>
+        </div>
+      </div>
       <div className="opt-card">
         <b>当前活动项目：{projectName}</b>
         <p>

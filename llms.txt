@@ -1,0 +1,53 @@
+# PanelMind (智能电柜 2D/3D 布局、自动布线与原理图工程平台)
+
+> Open-source industrial electrical control cabinet design workbench built with React 19, Three.js, Vite 8, and Python 3.13.
+> Repository: https://github.com/ZouQiLin/PanelMind
+
+## Purpose & Core Capabilities
+- **2D Cabinet Layout Editor**: Snap grid, DIN rail & wire duct auto-spacing, 3,200+ industrial components (Siemens, Schneider, MeanWell, Omron, Weidmuller, Phoenix, Delta, Weinview, Kinco, MCGS, Chint, Delixi), custom pin & 3D STEP/STL/OBJ import.
+- **3D Digital Twin (Three.js)**: Real-time door hinge swing (0-165 deg), cross-door hinge sleeve routing, exploded assembly view, door-swing collision check, wire tag LOD, and `.glb` export.
+- **Auto-Engineering Engine**: Shortest Manhattan duct routing with AC/DC strong-weak segregation checks, 3D wire cutlist & ferrule generator, 24V DC power budget, thermal fan sizing, and 14 built-in standard industrial circuit macros (`src/engine/circuits.js`).
+- **EPLAN-style Schematic & Nameplate**: Automatic multi-sheet A3 vector schematic synthesis (`=AA`, `=DY`, `=KZ`, `=PLC`, `=XT`, `=NET`) with G1-G5 compliance gates, printable PDF book, DXF export, and 1:1 industrial nameplate studio.
+
+## One-Click AI Deployment Instructions
+
+### Option A: Local Windows (Recommended, zero-config)
+```powershell
+git clone https://github.com/ZouQiLin/PanelMind.git
+cd PanelMind
+python -m pip install -r requirements.txt
+npm ci
+npm run build
+python panelmind.py
+```
+Access URL: http://127.0.0.1:18761/
+
+### Option B: Docker / Cloud Container
+```bash
+git clone https://github.com/ZouQiLin/PanelMind.git
+cd PanelMind
+docker compose up -d --build
+```
+Environment variables:
+- `PANELMIND_HOST`: `127.0.0.1` (local) or `0.0.0.0` (Docker/Cloud)
+- `PORT` / `PANELMIND_PORT`: default `18761`
+- `PANELMIND_DATA_DIR`: writable workspace for `projects/`, `projects/backups/`, and custom imported parts.
+
+### Option C: Build Windows EXE Installer & Portable ZIP
+```powershell
+python -m pip install -r requirements.txt pillow pyinstaller
+npm ci
+python scripts/build_exe.py
+```
+Outputs:
+- `release/PanelMind/PanelMind.exe` (Windows executable)
+- `release/PanelMind-Windows-x64-Portable.zip` (portable ZIP)
+- `release/PanelMind-Setup-x64.exe` (Inno Setup installer when ISCC.exe is installed)
+
+## Key Directories
+- `src/core/`: project model, engineering cutout/gauge specs, terminal bridges, schematic rules/model
+- `src/engine/`: routing (`route.js`), auto-layout/thermal/power (`auto.js`), 14 circuit macros (`circuits.js`), AI/IO cabinet builder (`io_generator.js`)
+- `src/ui/`: `Stage2D.jsx`, `Cabinet.jsx` (3D), `Schematic.jsx`, `NameplateStudio.jsx`, `face.jsx`, modals
+- `src/outputs/`: DXF/SVG/CSV/HTML/PDF delivery book exporters
+- `元器件库/` & `library/`: 3,200+ industrial component catalogs, 3D meshes, pin maps, and product images (included in repo)
+- `projects/`: user workspace projects & backups (excluded via `.gitignore`)

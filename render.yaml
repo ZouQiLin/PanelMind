@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: panelmind
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PANELMIND_HOST
+        value: 0.0.0.0
+      - key: PANELMIND_DATA_DIR
+        value: /tmp/panelmind_data
