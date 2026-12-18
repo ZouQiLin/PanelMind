@@ -1,4 +1,4 @@
-import { Filters, match } from "./ui/options";
+import { Filters, match, WireChoice } from "./ui/options";
 import {
   reviewProject,
   trustBadge,
