@@ -27,7 +27,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad198e48a80c09",
+    "axes": "012"
   },
   {
     "id": "A9F18110",
@@ -57,7 +59,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad198e48a80c09",
+    "axes": "012"
   },
   {
     "id": "A9F18216",
@@ -101,7 +105,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadbd0e50db2e54",
+    "axes": "012"
   },
   {
     "id": "SCH.A9F74116",
@@ -131,7 +137,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad198e48a80c09",
+    "axes": "012"
   },
   {
     "id": "SCH.A9F74332",
@@ -189,7 +197,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad44722b761803",
+    "axes": "012"
   },
   {
     "id": "SCH.A9F74463",
@@ -319,7 +329,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad6ff2e9fbd118",
+    "axes": "012"
   },
   {
     "id": "SCH.NSX100F-3P100",
@@ -377,7 +389,9 @@
         40
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad04b3f401aff1",
+    "axes": "210R"
   },
   {
     "id": "NXB-63 1P C10",

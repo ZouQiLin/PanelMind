@@ -83,7 +83,9 @@
         46
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cada47be564887e",
+    "axes": "012"
   },
   {
     "id": "SCH.LC1D18BD",
@@ -169,7 +171,9 @@
         46
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cada47be564887e",
+    "axes": "012"
   },
   {
     "id": "SCH.LC1D25M7C",
@@ -255,7 +259,9 @@
         46
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cada47be564887e",
+    "axes": "012"
   },
   {
     "id": "SCH.LC1D38M7C",
@@ -341,7 +347,9 @@
         46
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cada47be564887e",
+    "axes": "012"
   },
   {
     "id": "SCH.LC1D50AM7C",
@@ -427,7 +435,9 @@
         46
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad47c98d3f5150",
+    "axes": "012"
   },
   {
     "id": "SCH.LRD08",
@@ -513,7 +523,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadfbdf8f62d1b0",
+    "axes": "012"
   },
   {
     "id": "SCH.LRD16",
@@ -599,7 +611,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadfbdf8f62d1b0",
+    "axes": "012"
   },
   {
     "id": "SCH.LRD22",
@@ -685,7 +699,9 @@
         44
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadfbdf8f62d1b0",
+    "axes": "012"
   },
   {
     "id": "NXC-09",

@@ -483,8 +483,37 @@ function createDxf() {
 
 export function generateLayoutDxf(p, routes) {
   const d = createDxf();
-  const sheetW = p.w + p.width + 240;
-  const sheetH = Math.max(p.h, p.height) + 180;
+  const sheetW = p.w + p.width + 280;
+  const sheetH = Math.max(p.h, p.height) + 210;
+
+  // Engineering dimension helpers (extension lines + 45-deg tick marks + centered text on DIM layer)
+  const dimH = (x1, x2, y, label, extFromY = null) => {
+    const a = Math.min(x1, x2);
+    const b = Math.max(x1, x2);
+    if (b - a < 1) return;
+    d.line(a, y, b, y, "DIM");
+    if (extFromY != null) {
+      d.line(a, extFromY, a, y + (y >= extFromY ? 4 : -4), "DIM");
+      d.line(b, extFromY, b, y + (y >= extFromY ? 4 : -4), "DIM");
+    }
+    // 45-degree engineering ticks
+    d.line(a - 2.5, y - 2.5, a + 2.5, y + 2.5, "DIM");
+    d.line(b - 2.5, y - 2.5, b + 2.5, y + 2.5, "DIM");
+    d.text((a + b) / 2 - Math.min(18, String(label).length * 1.8), y + 3, String(label), 4.2, "DIM");
+  };
+  const dimV = (x, y1, y2, label, extFromX = null) => {
+    const a = Math.min(y1, y2);
+    const b = Math.max(y1, y2);
+    if (b - a < 1) return;
+    d.line(x, a, x, b, "DIM");
+    if (extFromX != null) {
+      d.line(extFromX, a, x + (x >= extFromX ? 4 : -4), a, "DIM");
+      d.line(extFromX, b, x + (x >= extFromX ? 4 : -4), b, "DIM");
+    }
+    d.line(x - 2.5, a - 2.5, x + 2.5, a + 2.5, "DIM");
+    d.line(x - 2.5, b - 2.5, x + 2.5, b + 2.5, "DIM");
+    d.text(x + 3.5, (a + b) / 2 - 2, String(label), 4.2, "DIM");
+  };
 
   // Outer drawing border & title block
   d.rect(0, 0, sheetW, sheetH, "FRAME");
@@ -495,10 +524,14 @@ export function generateLayoutDxf(p, routes) {
   d.text(sheetW - 270, 18, `Plate: ${p.w}x${p.h} mm`, 6, "TEXT");
 
   // Left view: Mounting Plate (face 0)
-  const px0 = 50;
-  const py0 = 90;
-  d.text(px0, py0 + p.h + 24, `1. Mounting Plate (${p.w} x ${p.h} mm)`, 10, "TEXT");
+  const px0 = 75;
+  const py0 = 105;
+  d.text(px0, py0 + p.h + 28, `1. Mounting Plate (${p.w} x ${p.h} mm)`, 10, "TEXT");
   d.rect(px0, py0, p.w, p.h, "PLATE");
+  // Overall plate width & height dimensions
+  dimH(px0, px0 + p.w, py0 - 22, `${p.w} mm`, py0);
+  dimV(px0 + p.w + 22, py0, py0 + p.h, `${p.h} mm`, px0 + p.w);
+
   // 4 mounting holes
   for (const hx of [px0 + 12, px0 + p.w - 12]) {
     for (const hy of [py0 + 12, py0 + p.h - 12]) {
@@ -523,9 +556,18 @@ export function generateLayoutDxf(p, routes) {
     d.polyline(r.path.map(([x, y]) => [px0 + x, toDxfY0(y)]), "WIRE");
   }
 
-  // Export DIN rail-to-duct vertical clearance dimensions onto DIM layer
-  const rails0 = p.items.filter((i) => i.face === 0 && i.kind === "rail");
+  // Export DIN rail center-distance chain (left margin) & rail-to-duct vertical clearance onto DIM layer
+  const rails0 = p.items.filter((i) => i.face === 0 && i.kind === "rail").sort((a, b) => a.y - b.y);
   const hDucts = p.items.filter((i) => i.face === 0 && i.kind === "duct" && i.w > i.h);
+  if (rails0.length) {
+    let prevTopY = 0;
+    rails0.forEach((r, idx) => {
+      const cy = r1(r.y + r.h / 2);
+      const seg = r1(cy - prevTopY);
+      dimV(px0 - 24, toDxfY0(cy), toDxfY0(prevTopY), idx === 0 ? `R1=${seg}` : `${seg}`, px0);
+      prevTopY = cy;
+    });
+  }
   for (const r of rails0) {
     const above = hDucts
       .filter((du) => du.y + du.h <= r.y + 1 && Math.min(r.x + r.w, du.x + du.w) > Math.max(r.x, du.x))
@@ -533,10 +575,7 @@ export function generateLayoutDxf(p, routes) {
     if (above) {
       const gap = r1(r.y - (above.y + above.h));
       const lx = px0 + r.x + Math.min(40, r.w * 0.25);
-      const yTop = toDxfY0(above.y + above.h);
-      const yBot = toDxfY0(r.y);
-      d.line(lx, yTop, lx, yBot, "DIM");
-      d.text(lx + 3, (yTop + yBot) / 2, `${gap}mm`, 4, "DIM");
+      dimV(lx, toDxfY0(r.y), toDxfY0(above.y + above.h), `${gap}mm`);
     }
     const below = hDucts
       .filter((du) => du.y >= r.y + r.h - 1 && Math.min(r.x + r.w, du.x + du.w) > Math.max(r.x, du.x))
@@ -544,38 +583,57 @@ export function generateLayoutDxf(p, routes) {
     if (below) {
       const gap = r1(below.y - (r.y + r.h));
       const lx = px0 + r.x + r.w - Math.min(40, r.w * 0.25);
-      const yTop = toDxfY0(r.y + r.h);
-      const yBot = toDxfY0(below.y);
-      d.line(lx, yTop, lx, yBot, "DIM");
-      d.text(lx + 3, (yTop + yBot) / 2, `${gap}mm`, 4, "DIM");
+      dimV(lx, toDxfY0(below.y), toDxfY0(r.y + r.h), `${gap}mm`);
     }
   }
 
+  // Export custom 2D rulers for face 0
+  for (const rl of (p.rulers || []).filter((r) => (r.face ?? 0) === 0)) {
+    const dist = r1(Math.hypot(rl.x2 - rl.x1, rl.y2 - rl.y1));
+    d.line(px0 + rl.x1, toDxfY0(rl.y1), px0 + rl.x2, toDxfY0(rl.y2), "DIM");
+    d.text(px0 + (rl.x1 + rl.x2) / 2, toDxfY0((rl.y1 + rl.y2) / 2) + 3, `${dist}mm`, 4, "DIM");
+  }
+
   // Right view: Cabinet & Front Door Cutouts (face 1)
-  const dx0 = px0 + p.w + 100;
-  const dy0 = 90;
-  d.text(dx0, dy0 + p.height + 24, `2. Front Door & Cutout (${p.width} x ${p.height} x ${p.depth} mm)`, 10, "TEXT");
+  const dx0 = px0 + p.w + 115;
+  const dy0 = 105;
+  d.text(dx0, dy0 + p.height + 28, `2. Front Door & Cutout (${p.width} x ${p.height} x ${p.depth} mm)`, 10, "TEXT");
   d.rect(dx0, dy0, p.width, p.height, "DOOR");
+  // Overall door width & height dimensions
+  dimH(dx0, dx0 + p.width, dy0 - 22, `${p.width} mm`, dy0);
+  dimV(dx0 + p.width + 22, dy0, dy0 + p.height, `${p.height} mm`, dx0 + p.width);
   const toDxfY1 = (y) => dy0 + (p.height - y);
 
   for (const o of p.items.filter((i) => i.face === 1)) {
-    const cx = dx0 + o.x + o.w / 2;
-    const cy = toDxfY1(o.y + o.h / 2);
+    const cxLocal = r1(o.x + o.w / 2);
+    const cyLocal = r1(o.y + o.h / 2);
+    const cx = dx0 + cxLocal;
+    const cy = toDxfY1(cyLocal);
     const cut = getPartCutout(o);
     if (!cut) continue;
     if (cut.shape === "circle") {
       d.circle(cx, cy, cut.dia / 2, "HOLE");
       d.line(cx - 15, cy, cx + 15, cy, "DIM");
       d.line(cx, cy - 15, cx, cy + 15, "DIM");
-      d.text(cx - 10, cy + 14, `${o.tag} D${cut.dia}`, 4.5, "TEXT");
+      d.text(cx - 12, cy + 14, `${o.tag} D${cut.dia} (${cxLocal},${cyLocal})`, 4.2, "TEXT");
     } else {
       const rx = dx0 + o.x + (o.w - cut.w) / 2;
       const ry = toDxfY1(o.y + o.h / 2 + cut.h / 2);
       d.rect(rx, ry, cut.w, cut.h, "HOLE");
       d.line(cx - 15, cy, cx + 15, cy, "DIM");
       d.line(cx, cy - 15, cx, cy + 15, "DIM");
-      d.text(rx + 3, ry + cut.h + 4, `${o.tag} CUT(${cut.w}x${cut.h})`, 5, "TEXT");
+      d.text(rx + 2, ry + cut.h + 4, `${o.tag} ${cut.w}x${cut.h} (X=${cxLocal},Y=${cyLocal})`, 4.5, "TEXT");
     }
+    // Center coordinate reference lines from door left & top edges
+    d.line(dx0, cy, cx, cy, "DIM");
+    d.line(cx, dy0 + p.height, cx, cy, "DIM");
+  }
+
+  // Export custom 2D rulers for face 1
+  for (const rl of (p.rulers || []).filter((r) => r.face === 1)) {
+    const dist = r1(Math.hypot(rl.x2 - rl.x1, rl.y2 - rl.y1));
+    d.line(dx0 + rl.x1, toDxfY1(rl.y1), dx0 + rl.x2, toDxfY1(rl.y2), "DIM");
+    d.text(dx0 + (rl.x1 + rl.x2) / 2, toDxfY1((rl.y1 + rl.y2) / 2) + 3, `${dist}mm`, 4, "DIM");
   }
 
   return d.build();

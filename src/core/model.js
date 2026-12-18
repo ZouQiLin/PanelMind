@@ -54,7 +54,30 @@ export function prep(rows) {
     if (x.healthy3d) return 11;
     return 20;
   };
-  return parts.sort((a, b) => rank(a) - rank(b));
+  parts.sort((a, b) => rank(a) - rank(b));
+  // Deduplicate identical (brand + model) entries, keeping highest-quality record (3D mesh / curated / factory pins)
+  const score = (x) =>
+    (x.mesh ? 100 : 0) +
+    (x.curated ? 40 : 0) +
+    (x.pinSource === "厂家宏" || x.pinSource === "人工核定" ? 20 : 0) +
+    (x.pins?.length ? 5 : 0);
+  const bestByKey = new Map();
+  const deduped = [];
+  for (const p of parts) {
+    if (p.kind === "terminal" || !p.model) {
+      deduped.push(p);
+      continue;
+    }
+    const dk = `${p.brand}|${String(p.model).trim().toUpperCase()}|${Math.round(Number(p.w) || 0)}`;
+    const prevIdx = bestByKey.get(dk);
+    if (prevIdx === undefined) {
+      bestByKey.set(dk, deduped.length);
+      deduped.push(p);
+    } else if (score(p) > score(deduped[prevIdx])) {
+      deduped[prevIdx] = p;
+    }
+  }
+  return deduped;
 }
 export function demo(parts) {
   const p = blank("示例控制柜");

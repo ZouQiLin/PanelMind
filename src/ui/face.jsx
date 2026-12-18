@@ -334,12 +334,448 @@ function drawFaceToCanvas(canvas, o, maxPixels = 512) {
   if (cat === "PLC") {
     const isMit = /FX|三菱|Q0|A6TBX/.test(m + o.brand);
     const is1500 = /6ES75|6ES715/.test(m);
-    const isInov = /EASY|H5U|汇川/.test(m + o.brand);
+    const is200Smart = /6ES7288/i.test(m);
+    const is1200 = /^6ES72[1-4]|121[12457]C|SM\s*12[23]/i.test(m + " " + nm);
+    const isInov = /EASY|H5U|AM4\d|汇川/.test(m + o.brand);
     const isExpansion =
       /-(2DE|2DR|2QR|2DT|3AE|3AQ|3AM|3AR|3AT|5AE|5AQ)|6ES722[123]|6ES723[124]|6ES713[1245]|6ES752[12]|6ES753[12]|扩展|EM\s*(DI|DQ|DE|DR|AE|AQ|AM|AT|AR)|SM\s*12[23]|FX\d+U?-\d+E|FX5-\d+E|DVP\d+(XM|XN|XP|XA)|173[48]-I|173[48]-O/i.test(
         m + " " + nm,
       );
-    const isCpu = !isExpansion && (/CPU|1SR|1ST|1CR|6ES721|6ES751|FX5U|H5U|EASY|XC|XD|AENTR/i.test(m + " " + nm) || w >= 85);
+    const isCpu = !isExpansion && (/CPU|1SR|1ST|1CR|6ES721|6ES751|FX5U|H5U|AM4|EASY|XC|XD|AENTR/i.test(m + " " + nm) || w >= 85);
+
+    if (is200Smart) {
+      const midTop = h * 0.352;
+      const midBot = h * 0.602;
+      const drawBevel = (x, y, rw, col) => rect(x, y, rw, 0.45, col);
+      const drawIoBank = (gx, gy, gw, cnt, tag, ledsOnTop) => {
+        const pitch = Math.max(1.45, Math.min(2.4, (gw - 9.0) / 8));
+        const boxW = Math.min(gw, 8 * pitch + 8.6);
+        const ledY = ledsOnTop ? gy : gy + 4.35;
+        const txtY = ledsOnTop ? gy + 2.0 : gy;
+        const ledW = Math.max(0.9, pitch * 0.56);
+        const ledH = 1.45;
+        // LED lens strip groove
+        rect(gx + 0.45, ledY - 0.15, 8 * pitch + 0.4, ledH + 0.4, "#1e2428");
+        for (let b = 0; b < cnt; b++) {
+          const lx = gx + 0.8 + b * pitch;
+          const lit = b < 2 && /DIa|DQa/i.test(tag);
+          rect(lx, ledY, ledW, ledH, lit ? "#4ade80" : "#252b30");
+          if (lit) {
+            c.fillStyle = "rgba(74, 222, 128, 0.25)";
+            c.fillRect(lx - 0.25, ledY - 0.2, ledW + 0.5, ledH + 0.4);
+          }
+        }
+        // Thin Siemens etched border around .0..7 and group tag
+        rrect(gx, txtY, boxW, 3.6, 0.5, "#343b40", "#8d969e", 0.26);
+        const fz = Math.min(2.1, Math.max(1.5, pitch * 0.9));
+        for (let b = 0; b < 8; b++) {
+          label(`.${b}`, gx + 0.8 + (b + 0.5) * pitch, txtY + 2.65, fz, b < cnt ? "#d7dfe5" : "#778087", pitch + 0.4, "center", false);
+        }
+        rect(gx + 8 * pitch + 1.0, txtY + 0.3, 0.25, 3.0, "#6d767e");
+        label(tag, gx + 8 * pitch + 1.6, txtY + 2.65, fz, "#e2e8ed", Math.max(4, boxW - 8 * pitch - 2.2), "left", false);
+      };
+
+      if (isCpu) {
+        const codeMatch = m.match(/-(1(?:SR|ST|CR|CT)\d{2})/i);
+        const cpuCode = codeMatch ? codeMatch[1].slice(1).toUpperCase() : "SR40";
+        const pts = Number(cpuCode.slice(2)) || 40;
+        const diTop =
+          pts === 20
+            ? [{ tag: "DIa", cnt: 8 }, { tag: "DIb", cnt: 4 }]
+            : pts === 60
+              ? [{ tag: "DIa", cnt: 8 }, { tag: "DIb", cnt: 8 }, { tag: "DIc", cnt: 8 }]
+              : [{ tag: "DIa", cnt: 8 }, { tag: "DIb", cnt: 8 }];
+        const diMid =
+          pts === 20
+            ? []
+            : pts === 30
+              ? [{ tag: "DIc", cnt: 2 }]
+              : pts === 60
+                ? [{ tag: "DId", cnt: 8 }, { tag: "DIe", cnt: 4 }]
+                : [{ tag: "DIc", cnt: 8 }];
+        const dqBot =
+          pts === 20
+            ? [{ tag: "DQa", cnt: 8 }]
+            : pts === 30
+              ? [{ tag: "DQa", cnt: 8 }, { tag: "DQb", cnt: 4 }]
+              : pts === 60
+                ? [{ tag: "DQa", cnt: 8 }, { tag: "DQb", cnt: 8 }, { tag: "DQc", cnt: 8 }]
+                : [{ tag: "DQa", cnt: 8 }, { tag: "DQb", cnt: 8 }];
+
+        const bayLeft = Math.max(3.4, Math.min(4.8, w * 0.036));
+        const dbCx = Math.max(10.5, Math.min(20.0, w * 0.115));
+        const bayRight = Math.min(w * 0.25, dbCx + 6.4);
+        const statusRight = Math.min(27, Math.max(21, w * 0.21));
+        const sbRight = Math.min(62, Math.max(statusRight + 15, w * 0.478));
+        const ioLeft = sbRight + 1.2;
+        const ioW = Math.max(24, w - 2.6 - ioLeft);
+
+        // 1. Stepped matte Siemens charcoal housing silhouette
+        rrect(0, 0, w, midBot, 1.0, vgrad(0, 0, midBot, "#4b5358", "#3e454a", "#353c41"), "#1b2024", 0.55);
+        rrect(bayLeft, midBot - 1, bayRight - bayLeft + 1, h * 0.955 - midBot + 1, 0.8, vgrad(0, midBot, h * 0.36, "#2c3237", "#21262a"), "#14181c", 0.5);
+        rrect(bayRight, midBot, w - bayRight, h - midBot, 0.9, vgrad(0, midBot, h - midBot, "#3e454a", "#33393e", "#2b3136"), "#181d21", 0.55);
+
+        // 2. Top closed terminal flip cover + barrel hinge
+        rect(0.4, 0.4, w - 0.8, midTop - 2.4, "#4b5358", "#434a4f", "#3a4045");
+        drawBevel(0.6, 0.6, w - 1.2, "#626b72");
+        rect(0.4, midTop - 2.2, w - 0.8, 2.2, "#22282c");
+        rrect(2.2, midTop - 1.9, w - 4.4, 1.6, 0.7, vgrad(0, midTop - 2, 1.8, "#565f66", "#2a3034"));
+        rect(1.0, midTop - 2.4, 1.1, 2.5, "#15191c");
+        rect(w - 2.1, midTop - 2.4, 1.1, 2.5, "#15191c");
+
+        // Top-left SIEMENS badge
+        const badgeW = Math.max(16, Math.min(22, w * 0.175));
+        rrect(w * 0.056, h * 0.044, badgeW + 1.0, 6.8, 0.6, "#1f2529");
+        rrect(w * 0.056 + 0.5, h * 0.044 + 0.5, badgeW, 5.8, 0.4, "#009999");
+        label("SIEMENS", w * 0.056 + 0.5 + badgeW / 2, h * 0.044 + 4.7, 3.55, "#ffffff", badgeW - 1.6, "center", true);
+
+        // Top-right SIMATIC S7-200 / SMART
+        label("SIMATIC S7-200", w - 4.5, h * 0.095, Math.min(4.3, w * 0.036), "#cfd7dc", w * 0.46, "right", false);
+        label("SMART", w - 4.5, h * 0.146, Math.min(4.3, w * 0.036), "#cfd7dc", w * 0.35, "right", false);
+
+        // 3. Middle band: Status LEDs + Signal Board Bay + I/O Matrix
+        rect(0.4, midTop + 0.2, w - 0.8, midBot - midTop - 0.4, "#3a4146");
+        // Left RUN / STOP / ERROR LEDs + rotated labels
+        const stLabels = [
+          ["RUN", "#4ade80", true],
+          ["STOP", "#252c30", false],
+          ["ERROR", "#252c30", false],
+        ];
+        const stPitch = Math.max(2.9, Math.min(3.8, (statusRight - 5) / 3));
+        const stX0 = Math.max(6.2, statusRight * 0.34);
+        stLabels.forEach(([txt, col, on], idx) => {
+          const lx = stX0 + idx * stPitch;
+          rect(lx - 0.9, midTop + 1.1, 1.8, 1.35, "#191e22");
+          rect(lx - 0.7, midTop + 1.25, 1.4, 1.05, col);
+          if (on) {
+            c.fillStyle = "rgba(74, 222, 128, 0.28)";
+            c.fillRect(lx - 1.2, midTop + 0.9, 2.4, 1.8);
+          }
+          c.save();
+          c.translate(lx + 0.8, midTop + 4.3);
+          c.rotate(-Math.PI / 2);
+          c.fillStyle = "#c5cdd3";
+          c.font = `2.35px Arial, sans-serif`;
+          c.textAlign = "right";
+          c.fillText(txt, 0, 0);
+          c.restore();
+        });
+
+        // Signal Board blank tile
+        rect(statusRight, midTop + 0.3, 0.65, midBot - midTop - 0.6, "#171b1f");
+        rect(sbRight, midTop + 0.3, 0.65, midBot - midTop - 0.6, "#171b1f");
+        rrect(statusRight + 0.8, midTop + 1.0, sbRight - statusRight - 1.0, midBot - midTop - 2.2, 0.6, vgrad(0, midTop, midBot - midTop, "#383f44", "#2f353a"), "#22282c", 0.35);
+        drawBevel(statusRight + 1.0, midTop + 1.2, sbRight - statusRight - 1.4, "#4b5359");
+
+        // Right I/O LEDs + Legend Matrix + CPU designation
+        const topCols = Math.max(2, diTop.length);
+        const topGrpW = (ioW - (topCols - 1) * 1.4) / topCols;
+        diTop.forEach((g, idx) => {
+          drawIoBank(ioLeft + idx * (topGrpW + 1.4), midTop + 1.0, topGrpW, g.cnt, g.tag, true);
+        });
+        // Horizontal separator rib across I/O zone
+        rect(ioLeft - 0.6, midTop + 7.7, w - ioLeft, 0.55, "#191e22");
+        drawBevel(ioLeft - 0.6, midTop + 8.25, w - ioLeft, "#525b61");
+
+        diMid.forEach((g, idx) => {
+          drawIoBank(ioLeft + idx * (topGrpW + 1.4), midTop + 9.2, topGrpW, g.cnt, g.tag, true);
+        });
+        label(`CPU ${cpuCode}`, w - 4.2, midTop + 14.8, Math.min(4.0, w * 0.032), "#cfd7dc", w * 0.25, "right", false);
+
+        const botCols = Math.max(2, dqBot.length);
+        const botGrpW = (ioW - (botCols - 1) * 1.4) / botCols;
+        dqBot.forEach((g, idx) => {
+          drawIoBank(ioLeft + idx * (botGrpW + 1.4), midBot - 7.6, botGrpW, g.cnt, g.tag, false);
+        });
+
+        // 4. Bottom-left RS485 X20 DB9 port bay
+        const dbCy = h * 0.775;
+        const dbBayH = h * 0.952 - midBot;
+        rrect(bayLeft + 0.6, midBot + 0.6, bayRight - bayLeft - 1.2, dbBayH - 1.2, 0.6, "#22272c", "#14181b", 0.4);
+        // Rotated "RS485 X20" legend
+        c.save();
+        c.translate(bayLeft + 2.8, dbCy);
+        c.rotate(-Math.PI / 2);
+        c.fillStyle = "#b5bec4";
+        c.font = `2.25px Arial, sans-serif`;
+        c.textAlign = "center";
+        c.fillText("RS485 X20", 0, 0);
+        c.restore();
+
+        // Metallic hex jackscrews (top & bottom) + vertical DB9 female connector
+        const dbW = Math.min(7.4, bayRight - dbCx + 3.2);
+        const screwDy = Math.min(11.0, dbBayH * 0.31);
+        for (const sy of [dbCy - screwDy, dbCy + screwDy]) {
+          const sr = 2.05;
+          c.fillStyle = "#101417";
+          c.beginPath();
+          c.arc(dbCx, sy, sr * 1.25, 0, Math.PI * 2);
+          c.fill();
+          const sg = c.createRadialGradient(dbCx - 0.6, sy - 0.6, 0, dbCx, sy, sr);
+          sg.addColorStop(0, "#f5f1e2");
+          sg.addColorStop(0.55, "#b3ab96");
+          sg.addColorStop(0.85, "#6b6659");
+          sg.addColorStop(1, "#33302b");
+          c.fillStyle = sg;
+          c.beginPath();
+          c.arc(dbCx, sy, sr, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = "#202428";
+          c.beginPath();
+          c.arc(dbCx, sy, sr * 0.46, 0, Math.PI * 2);
+          c.fill();
+        }
+        // DB9 Flange & D-shell shield
+        rrect(dbCx - dbW * 0.48, dbCy - screwDy + 2.4, dbW * 0.96, (screwDy - 2.4) * 2, 1.0, hgrad(dbCx - dbW * 0.5, 0, dbW, "#c6cdd2", "#8e969c", "#545b61"), "#22272b", 0.4);
+        rrect(dbCx - dbW * 0.42, dbCy - 7.4, dbW * 0.84, 14.8, 1.5, hgrad(dbCx - dbW * 0.4, 0, dbW * 0.84, "#dce2e6", "#9ba3a9", "#5c646a"), "#2b3136", 0.45);
+        rrect(dbCx - dbW * 0.28, dbCy - 6.1, dbW * 0.56, 12.2, 1.0, "#182028", "#485159", 0.35);
+        // 5 left + 4 right pin sockets
+        for (let i = 0; i < 5; i++) {
+          dot(dbCx - dbW * 0.11, dbCy - 4.2 + i * 2.1, 0.55, "#b7bec4");
+          dot(dbCx - dbW * 0.11, dbCy - 4.2 + i * 2.1, 0.35, "#0b0f13");
+        }
+        for (let i = 0; i < 4; i++) {
+          dot(dbCx + dbW * 0.11, dbCy - 3.15 + i * 2.1, 0.55, "#b7bec4");
+          dot(dbCx + dbW * 0.11, dbCy - 3.15 + i * 2.1, 0.35, "#0b0f13");
+        }
+
+        // 5. Bottom-right closed terminal flip cover + barrel hinge
+        rect(bayRight + 0.2, midBot + 0.2, w - bayRight - 0.6, 2.3, "#202529");
+        rrect(bayRight + 1.4, midBot + 0.5, w - bayRight - 3.4, 1.6, 0.7, vgrad(0, midBot, 2.0, "#545d64", "#2a3034"));
+        drawBevel(bayRight + 0.4, midBot + 2.6, w - bayRight - 0.8, "#565f66");
+        rect(bayRight + 0.4, h - 1.2, w - bayRight - 0.8, 0.8, "#22282c");
+      } else {
+        // S7-200 SMART EM/SM Expansion Module (matching matte charcoal housing, NO DB9/RJ45)
+        rrect(0, 0, w, h, 1.2, vgrad(0, 0, h, "#4b5358", "#3a4146", "#2c3237"), "#181d21", 0.55);
+        rect(0.4, 0.4, w - 0.8, midTop - 2.2, "#4b5358", "#3d4449");
+        drawBevel(0.6, 0.6, w - 1.2, "#626b72");
+        rect(0.4, midTop - 2.0, w - 0.8, 2.0, "#202529");
+        rrect(1.8, midTop - 1.7, w - 3.6, 1.4, 0.6, "#4d555c");
+        rect(0.4, midBot + 0.2, w - 0.8, 2.0, "#202529");
+        rrect(1.8, midBot + 0.5, w - 3.6, 1.4, 0.6, "#4d555c");
+
+        const bw = Math.min(20, w - 6);
+        rrect(3, h * 0.045, bw, 5.5, 0.4, "#009999");
+        label("SIEMENS", 3 + bw / 2, h * 0.045 + 4.1, 3.2, "#fff", bw - 1.4, "center", true);
+        label("SIMATIC", w - 3, h * 0.145, 2.7, "#cfd7dc", w - 6, "right", false);
+
+        led(5.5, midTop + 3.2, 0.9, "#4ade80", true);
+        label("DIAG", 8.5, midTop + 4.1, 2.2, "#c8d0d6", w - 11, "left", false);
+        const ioTag = m.split("-")[1] || "EM";
+        drawIoBank(3.5, midTop + 7.5, w - 7, 8, ioTag.slice(0, 5), true);
+        label(ioTag, w - 3, midBot - 2.8, 2.8, "#cfd7dc", w - 6, "right", false);
+      }
+      return;
+    }
+
+    if (is1200) {
+      const midTop = h * 0.378;
+      const midBot = h * 0.658;
+      const drawS1200Bracket = (gx, gy, gw, cnt, slots, tag, isDI, activeOn = false) => {
+        const pitch = Math.max(1.4, Math.min(2.25, (gw - 0.8) / Math.max(4, slots)));
+        const spanW = slots * pitch;
+        const ledSize = Math.max(0.95, pitch * 0.52);
+        const ledY = isDI ? gy : gy + 6.9;
+        // Row of tiny square recessed LEDs
+        for (let b = 0; b < cnt; b++) {
+          const lx = gx + (b + 0.5) * pitch - ledSize / 2;
+          const lit = activeOn && b < 2;
+          rect(lx - 0.15, ledY - 0.15, ledSize + 0.3, ledSize + 0.3, "#36404a");
+          rect(lx, ledY, ledSize, ledSize, lit ? "#4ade80" : "#4b5662");
+          if (lit) {
+            c.fillStyle = "rgba(74, 222, 128, 0.28)";
+            c.fillRect(lx - 0.35, ledY - 0.35, ledSize + 0.7, ledSize + 0.7);
+          }
+        }
+        const fz = Math.min(1.95, Math.max(1.4, pitch * 0.88));
+        if (isDI) {
+          // .0 .1 ... above open-top U-bracket, then DI a / DI b below
+          for (let b = 0; b < cnt; b++) {
+            label(`.${b}`, gx + (b + 0.5) * pitch, gy + 3.6, fz, "#eef3f8", pitch + 0.4, "center", false);
+          }
+          c.strokeStyle = "#d0dae3";
+          c.lineWidth = 0.26;
+          c.beginPath();
+          c.moveTo(gx + 0.15, gy + 3.1);
+          c.lineTo(gx + 0.15, gy + 4.35);
+          c.lineTo(gx + spanW - 0.15, gy + 4.35);
+          c.lineTo(gx + spanW - 0.15, gy + 3.1);
+          c.stroke();
+          label(tag, gx + 0.2, gy + 6.6, fz + 0.15, "#e6edf3", spanW, "left", false);
+        } else {
+          // DQ a / DQ b on top, then open-bottom bracket around .0 .1 ..., then LEDs at bottom
+          label(tag, gx + 0.2, gy + 1.6, fz + 0.15, "#e6edf3", spanW, "left", false);
+          c.strokeStyle = "#d0dae3";
+          c.lineWidth = 0.26;
+          c.beginPath();
+          c.moveTo(gx + 0.15, gy + 3.7);
+          c.lineTo(gx + 0.15, gy + 2.45);
+          c.lineTo(gx + spanW - 0.15, gy + 2.45);
+          c.lineTo(gx + spanW - 0.15, gy + 3.7);
+          c.stroke();
+          for (let b = 0; b < cnt; b++) {
+            label(`.${b}`, gx + (b + 0.5) * pitch, gy + 5.1, fz, "#eef3f8", pitch + 0.4, "center", false);
+          }
+        }
+      };
+
+      const drawContouredBody = (hasCurves) => {
+        if (!hasCurves) {
+          rrect(0.5, 0.5, w - 1, h - 1, 1.0, vgrad(0, 0, h, "#8b99a9", "#7b899a", "#6b798a"), "#3d4854", 0.55);
+          return;
+        }
+        // Iconic S7-1200 contoured front face: clean top-right crest + bottom-left curved chin (no dark top vent bar in 2D front elevation)
+        c.beginPath();
+        c.moveTo(1.2, 2.6);
+        c.lineTo(w * 0.74, 2.6);
+        c.quadraticCurveTo(w * 0.88, 1.1, w - 1.0, 1.0);
+        c.lineTo(w - 1.0, h - 3.6);
+        c.lineTo(w * 0.24, h - 3.6);
+        c.quadraticCurveTo(w * 0.14, h - 0.8, w * 0.08, h - 0.6);
+        c.lineTo(1.2, h - 0.6);
+        c.closePath();
+        c.fillStyle = vgrad(0, 0, h, "#8b99a9", "#7b899a", "#6c7a8b");
+        c.fill();
+        c.lineWidth = 0.55;
+        c.strokeStyle = "#3c4753";
+        c.stroke();
+        // Crisp top specular edge
+        c.beginPath();
+        c.moveTo(1.4, 2.9);
+        c.lineTo(w * 0.74, 2.9);
+        c.quadraticCurveTo(w * 0.88, 1.4, w - 1.2, 1.3);
+        c.lineWidth = 0.45;
+        c.strokeStyle = "#b0bcc8";
+        c.stroke();
+      };
+
+      if (isCpu) {
+        const cpuMatch = m.match(/6ES721([12457])|121([12457])C/i);
+        const cpuDigit = cpuMatch ? (cpuMatch[1] || cpuMatch[2]) : "5";
+        const cpuNum = `121${cpuDigit}C`;
+        const ioType = /-1B[EG]/i.test(m) ? "AC/DC/RLY" : /-1H[EG]/i.test(m) ? "DC/DC/RLY" : "DC/DC/DC";
+        const diGroups =
+          cpuDigit === "1"
+            ? [{ tag: "DI a", cnt: 6, slots: 6 }]
+            : cpuDigit === "2"
+              ? [{ tag: "DI a", cnt: 8, slots: 8 }]
+              : [
+                  { tag: "DI a", cnt: 8, slots: 8 },
+                  { tag: "DI b", cnt: 6, slots: 6 },
+                ];
+        const dqGroups =
+          cpuDigit === "1"
+            ? [{ tag: "DQ a", cnt: 4, slots: 4 }]
+            : cpuDigit === "2"
+              ? [{ tag: "DQ a", cnt: 6, slots: 6 }]
+              : [
+                  { tag: "DQ a", cnt: 8, slots: 8 },
+                  { tag: "DQ b", cnt: 2, slots: 6 },
+                ];
+
+        drawContouredBody(true);
+
+        // Top & bottom closed door seams + hinge pivot notches
+        rect(1.4, midTop - 0.35, w - 2.8, 0.7, "#2e3741");
+        rect(1.4, midTop + 0.35, w - 2.8, 0.45, "#a3b0bd");
+        rect(1.4, midBot - 0.35, w - 2.8, 0.7, "#2e3741");
+        rect(1.4, midBot + 0.35, w - 2.8, 0.45, "#a3b0bd");
+        for (const hx of [2.5, w - 3.3]) {
+          rect(hx, midTop - 2.4, 0.9, 4.6, "#2c353e");
+          rect(hx, midBot - 2.2, 0.9, 4.6, "#2c353e");
+        }
+
+        // Top-left SIEMENS badge
+        const badgeW = Math.max(16, Math.min(22, w * 0.175));
+        const bx = Math.max(5.5, w * 0.068);
+        const by = h * 0.088;
+        rrect(bx - 0.5, by - 0.5, badgeW + 1.0, 6.8, 0.5, "#323c46");
+        rrect(bx, by, badgeW, 5.8, 0.35, "#009999");
+        label("SIEMENS", bx + badgeW / 2, by + 4.2, 3.45, "#ffffff", badgeW - 1.4, "center", true);
+
+        // Top-right SIMATIC / S7-1200
+        label("SIMATIC", w - 4.8, h * 0.132, Math.min(4.1, w * 0.033), "#e5ecf2", w * 0.36, "right", false);
+        label("S7-1200", w - 4.8, h * 0.182, Math.min(4.1, w * 0.033), "#e5ecf2", w * 0.36, "right", false);
+
+        // Middle vertical divider seams (Status | Signal Board | I/O)
+        const statusRight = Math.min(31, Math.max(19, w * 0.24));
+        const sbRight = Math.min(68, Math.max(statusRight + 15, w * 0.525));
+        rect(statusRight, midTop + 0.5, 0.65, midBot - midTop - 1.0, "#2f3842");
+        rect(sbRight, midTop + 0.5, 0.65, midBot - midTop - 1.0, "#2f3842");
+
+        // Recessed Signal Board tile contour
+        rrect(statusRight + 0.8, midTop + 1.4, sbRight - statusRight - 1.4, midBot - midTop - 2.8, 0.7, vgrad(0, midTop, midBot - midTop, "#818f9f", "#738192"), "#53606e", 0.35);
+
+        // Status LEDs (RUN/STOP, ERROR, MAINT) + vertical rotated labels
+        const stInfo = [
+          ["RUN / STOP", "#4ade80", true],
+          ["ERROR", "#46515d", false],
+          ["MAINT", "#46515d", false],
+        ];
+        const stPitch = Math.max(2.9, Math.min(3.8, (statusRight - 5.5) / 3));
+        const stX0 = Math.max(6.2, statusRight * 0.34);
+        stInfo.forEach(([txt, col, on], idx) => {
+          const lx = stX0 + idx * stPitch;
+          rect(lx - 0.85, midTop + 1.5, 1.7, 1.7, "#313a44");
+          rect(lx - 0.65, midTop + 1.7, 1.3, 1.3, col);
+          if (on) {
+            c.fillStyle = "rgba(74, 222, 128, 0.3)";
+            c.fillRect(lx - 1.1, midTop + 1.3, 2.2, 2.1);
+          }
+          c.save();
+          c.translate(lx + 0.7, midTop + 4.8);
+          c.rotate(-Math.PI / 2);
+          c.fillStyle = "#e6edf3";
+          c.font = `2.15px Arial, sans-serif`;
+          c.textAlign = "right";
+          c.fillText(txt, 0, 0);
+          c.restore();
+        });
+
+        // Right I/O zone: DI top, CPU xxx + DC/DC/DC middle, DQ bottom
+        const ioLeft = sbRight + 2.2;
+        const ioW = Math.max(24, w - 3.8 - ioLeft);
+        const totalDiSlots = diGroups.reduce((s, g) => s + g.slots, 0);
+        const gapX = 2.6;
+        let curX = ioLeft;
+        diGroups.forEach((g, idx) => {
+          const gw = ((ioW - (diGroups.length - 1) * gapX) * g.slots) / totalDiSlots;
+          drawS1200Bracket(curX, midTop + 1.6, gw, g.cnt, g.slots, g.tag, true, idx === 0);
+          curX += gw + gapX;
+        });
+
+        label(`CPU ${cpuNum}`, w - 4.2, midTop + 13.7, Math.min(3.55, w * 0.03), "#eef3f8", ioW, "right", false);
+        label(ioType, w - 4.2, midTop + 17.2, Math.min(3.1, w * 0.026), "#dde5ed", ioW, "right", false);
+
+        const totalDqSlots = dqGroups.reduce((s, g) => s + g.slots, 0);
+        curX = ioLeft;
+        dqGroups.forEach((g, idx) => {
+          const gw = ((ioW - (dqGroups.length - 1) * gapX) * g.slots) / totalDqSlots;
+          drawS1200Bracket(curX, midBot - 9.2, gw, g.cnt, g.slots, g.tag, false, idx === 0);
+          curX += gw + gapX;
+        });
+      } else {
+        // S7-1200 SM Expansion Module (blue-slate housing, closed covers, DIAG + I/O brackets)
+        drawContouredBody(false);
+        rect(1.0, midTop - 0.35, w - 2.0, 0.7, "#2e3741");
+        rect(1.0, midBot - 0.35, w - 2.0, 0.7, "#2e3741");
+        const bw = Math.min(20, w - 6);
+        rrect(3.5, h * 0.075, bw, 5.5, 0.35, "#009999");
+        label("SIEMENS", 3.5 + bw / 2, h * 0.075 + 4.0, 3.1, "#ffffff", bw - 1.4, "center", true);
+        label("SIMATIC", w - 3.5, h * 0.16, 2.7, "#e5ecf2", w - 7, "right", false);
+
+        rect(5.0, midTop + 1.8, 1.6, 1.6, "#313a44");
+        rect(5.2, midTop + 2.0, 1.2, 1.2, "#4ade80");
+        label("DIAG", 8.2, midTop + 3.4, 2.1, "#e6edf3", w - 11, "left", false);
+
+        const smMatch = m.match(/6ES72(2[123]|3[124])|SM\s*(12\d{2})/i);
+        const smTag = smMatch ? (smMatch[2] ? `SM ${smMatch[2]}` : `SM 12${smMatch[1]}`) : "SM 1200";
+        drawS1200Bracket(3.5, midTop + 6.5, w - 7, 8, 8, /222|232/.test(m) ? "DQ a" : "DI a", !/222|232/.test(m), true);
+        label(smTag, w - 3.5, midBot - 2.8, 2.7, "#e5ecf2", w - 7, "right", false);
+      }
+      return;
+    }
+
     const bodyGrad = isMit
       ? vgrad(0, 0, h, "#3a4046", "#23272c", "#191c20")
       : isInov

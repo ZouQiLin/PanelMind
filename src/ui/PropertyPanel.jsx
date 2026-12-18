@@ -11,7 +11,7 @@ import {
 import { resizeTerminalStrip, toggleTerminalBridge } from "../core/terminals";
 import { syncCabinetDefaults } from "../engine/auto";
 import { syncEquipotentialWireNo } from "../core/schematic_model";
-import { colors } from "../engine/route";
+import { colors, getPlateDepthOffset } from "../engine/route";
 
 const round = (n) => Math.round(n * 10) / 10;
 
@@ -620,6 +620,33 @@ export default memo(function PropertyPanel({
               }}
             />
           ))}
+          <label>
+            安装板前后安装位 (3D 深度)
+            <select
+              value={p.platePos || "auto"}
+              onChange={(e) => commit({ ...p, platePos: e.target.value })}
+            >
+              <option value="auto">自动（深柜 ≥500mm 居中 / 浅箱靠后）</option>
+              <option value="center">柜体中部居中安装</option>
+              <option value="back">紧贴后背板安装 (距后 19mm)</option>
+              <option value="custom">自定义距后背板距离</option>
+            </select>
+          </label>
+          {(p.platePos || "auto") === "custom" && (
+            <Field
+              label="安装板距后背距离 (mm)"
+              v={p.plateOffsetMm ?? getPlateDepthOffset(p)}
+              set={(v) => {
+                const maxOff = Math.max(19, (p.depth || 250) - 120);
+                if (v >= 19 && v <= maxOff) {
+                  commit({ ...p, plateOffsetMm: Math.round(v) });
+                } else notice(`请输入 19～${maxOff} mm`);
+              }}
+            />
+          )}
+          <small style={{ color: "#64748b", display: "block", marginTop: -2, marginBottom: 6 }}>
+            当前安装板距后背 {getPlateDepthOffset(p)} mm · 前方可用深度 {Math.max(0, (p.depth || 250) - getPlateDepthOffset(p) - 7)} mm
+          </small>
           <p>调整尺寸保留器件原坐标，请复核边界。</p>
           <h4>默认零地排与继电器配置（2D/3D/原理图联动）</h4>
           <div className="acc-list">

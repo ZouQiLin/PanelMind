@@ -193,6 +193,7 @@ const brandMap = {
   INOVANCE: "汇川",
   PHOENIX: "菲尼克斯",
   WEIDMULLER: "魏德米勒",
+  "WEIDMÜLLER": "魏德米勒",
   DELTA: "台达",
   MOXA: "摩莎",
   PILZ: "皮尔兹",
@@ -207,44 +208,51 @@ const brandMap = {
   XINJE: "信捷",
   WAGO: "万可",
   ROCKWELL: "AB",
+  ACREL: "安科瑞",
+  "PEPPERL+FUCHS": "倍加福",
+  "P+F": "倍加福",
+  EASTRON: "东鸿科技",
+  AIRTAC: "亚德客",
+  GOOGOL: "固高",
+  USR: "有人云",
 };
 
 const classes = [
   [/^6AV2/, "HMI触摸屏", "SIMATIC HMI"],
-  [/^(MT8\d+|TK6\d+|CMT\d+|GL\d+|MT4\d+|TPC\d+|IT7\d+)/, "HMI触摸屏"],
+  [/^(MT8\d+|MT6\d+|TK6\d+|CMT\d+|GL\d+|MT4\d+|TPC\d+|IT7\d+|HMIGXU|HMIGTO|HMISTU|ANYFACE)/, "HMI触摸屏"],
   [/^6ES7288/, "PLC", "S7-200 SMART"],
   [/^6ES72[1-3]/, "PLC", "S7-1200"],
   [/^6ES75/, "PLC", "S7-1500"],
   [/^6ES/, "PLC", "SIMATIC"],
-  [/^(FX5|FX3|Q0|CP1|NX1|EASY\d+|H5U|173[48]-|1756-|1769-|AS\d{2}|XC\d|XD\d|XL\d|A6TBX)/, "PLC"],
-  [/^(SV660|6SL3210-5FB|ASD-B|DM\d{3})/, "伺服步进"],
-  [/^6GK5/, "通信网络", "SCALANCE"],
-  [/^(EDS-\d|NPORT|UT-6|AS00SCM)/, "通信网络"],
-  [/^(PNOZ|XPSAF|MINI MCR|G9SA)/, "安全隔离"],
-  [/^(NU6|A9L|IPRD|CW4E?L)/, "浪涌保护"],
-  [/^(SK\s*32|KT[OS]\s*011|HG\s*140)/, "散热温控"],
-  [/^SZ\s*2500/, "辅材"],
-  [/^(UK\s*\d|PTU?\s*[\d,]|USLKG|WDU|JF5|200[24]-)/, "端子"],
-  [/^(PE-BAR|N-BAR)/, "汇流排"],
-  [/^(ATS(01|22|48[0]?)|CMC-)/, "软启动器"],
+  [/^(FX5|FX3|Q0|Q\d{2,3}|QD\d{2}|QJ\d{2}|QX\d{2}|QY\d{2}|QH\d{2}|QI\d{2}|Q6\d|Q3\d|QE8|CP1|NX1|EASY\d+|H5U|TM2[24]1|173[48]-|1756-|1769-|2080-|2085-|AS\d{2}|XC\d|XD\d|XL\d|DVP-?|UB-10-|A6TB[XY]|GUS-|GUC-|HCB[123]-|GXEC|GXCEI|IC69[45]|HJ520|HJ630)/, "PLC"],
+  [/^(SV660|6SL3210-5FB|ASD-|DM\d{3}|ECMA-|GTHD-|SD-3\d{4})/, "伺服步进"],
+  [/^6GK\d/, "通信网络", "SCALANCE"],
+  [/^(EDS-\d|NPORT|UT-6|AS00SCM|1783-|GIE[45]0|USR-|NT\s*100|FL\s*MGUARD|IP65-PROG)/, "通信网络"],
+  [/^(PNOZ|XPSAF|MINI MCR|G9SA|THS-|TGP-|KFD2-|SNA\d{3})/, "安全隔离"],
+  [/^(NU6|A9L|IPRD|CW4E?L|NXU-|LY1-C)/, "浪涌保护"],
+  [/^(SK[.\s]|KT[OS]\s*011|HG\s*140|FK662|JWT60|MFR\s*012)/, "散热温控"],
+  [/^(SZ[.\s]|LZ-|GB-10|EW\s*35|4V210|200M\s|100M\s|BC2000)/, "辅材"],
+  [/^(UK\s*\d|UKK\s*\d|PT[TU]?\s*[\d,]|PTME|D-PT|ATP-|USEN|ST\s*[\d,.]|UT\s*[\d,.]|USLKG|WDU|JF5|JST\s|JUSLK|JUK|LTB\s|TBR-|TBC-|TBD-|285-|200[246]-|201[06]-|(11242|11294|12567|14857|14858)\d{5})/, "端子"],
+  [/^(PE-BAR|N-BAR|SV[.\s]|DK[.\s]|DP[23]\d{2}|LP[23]\d{2})/, "汇流排"],
+  [/^(ATS(01|22|48[0]?)|CMC-|PSTX|PSE\d|PSR\d)/, "软启动器"],
   [/^NJR/, "软启动器", "NJR2-D"],
-  [/^(LRD|LRN|JRS1D?|NXR)/, "热继电器"],
-  [/^(RXZE|PYF|RS-NXJ|CZS)/, "继电器底座"],
-  [/^(RXM|NXJ|CDZ|JSZ|NJB|CDXJ|CDJS|JYB|MY\d|G2R|PLC-RSC|H3CR|61F)/, "继电器"],
+  [/^(LRD|LRN|JRS1D?|NXR|TA2X|TA25|TF42|3RU2)/, "热继电器"],
+  [/^(RXZE|PYF|RS-NXJ|CZS|P2CF|PTF08|7760056|11907[45]0000)/, "继电器底座"],
+  [/^(RXM|NXJ|CDZ|JSZ|NJB|CDXJ|CDJS|JYB|MY\d|G2R|PLC-RSC|H3CR|H3Y|LY1N|61F|CR-[MPUS]|DRM\d|RE17|3RP25|RM17|3UG4|XJ3-G|SSR-|G3PE-)/, "继电器"],
   [/^(LC1D|LC1N|LC1E|LC1F|NXC|NC1|CJX2S?|CJ20|3RT2|3RH2|AF\d+|A2X)/, "接触器"],
-  [/^(ATV\d{2,3}|6SL3210-[15]B|6SL3210-1KE|MD\d{3}|ACS510|FC-\d|VLT|GD\d+|CHF|FR-[AEFD]|VFD)/, "变频器"],
-  [/^(NDR|DRP|DR|RSP|RS[P]?R|LRS|NES|MDR|HDR|EDR|SDR|S|6EP\d|ABL8|QUINT|ESSENTIAL-PS|TRIO-PS|UNO-PS|AS-PS)-?/, "电源"],
-  [/^(GV2|NS2|CDV2)/, "断路器"],
-  [/^(NSC\d|NSX\d|CVS\d|EZD\d|NS\d|\d+P\s*VEA\b|VEA\b)/, "断路器"],
-  [/^(NXB-?\d+|NXM|NM\d|A9F|EA9|EZD|NSX|DZ47(?!X)|CDB\d|CDM\d|NBH|S20\d|5SY\d|IC65|IMNV|MVMN|OUVT|WATSN)/, "断路器"],
-  [/^(XB2B?|LAY5S?|NP2|ND16|LW)/, "按钮指示"],
+  [/^(ATV\d{2,3}|6SL3210-[15]B|6SL3210-1KE|6SL3210-1PE|6SL32|MD\d{3}|ACS\d{3}(?!-AP)|FC-\d|VLT|GD\d+|CHF|FR-[AEFD]|VFD|S350-|HOPE8|MC07B|HS30-|PAD30)/, "变频器"],
+  [/^(NDR|DRP|DR-\d|DRDN|RSP|RS[P]?R|LRS|NES|MDR|HDR|EDR|SDR|S-\d|6EP\d|ABL8|ABLS|QUINT|ESSENTIAL-PS|TRIO-PS|UNO-PS|AS-PS|CBMC)/, "电源"],
+  [/^(GV2|GV3|NS2|CDV2|3RV2[013])/, "断路器"],
+  [/^(NSC\d|NSX\d|CVS\d|EZD\d|NS\d|XT[1-4]|T[567]D\b|E2\.2|M[123][CN]\d|3VA[12]|\d+P\s*VEA\b|VEA\b)/, "断路器"],
+  [/^(NXB-?\d+|NXM|NXZ-|NM\d|A9F|EA9|EZD|NSX|DZ47(?!X)|CDB\d|CDM\d|NBH|S20\d|SF20\d|GSH20|5SY\d|5SL\d|5SU1|IC65|IMNV|MVMN|OUVT|WATSN|VCF\d|INS\d)/, "断路器"],
+  [/^(XB2B?|LAY5S?|NP2|ND16|LW|3SU1|3SB3|AD16-|XVGB)/, "按钮指示"],
   [/^(RT\d+|RS\d+)/, "熔断器"],
   [/^(BH|LMK)/, "互感器"],
-  [/^NX10/, "箱体", "NX10"],
+  [/^(NX10|TS\.|KL\.)/, "箱体"],
   [/^(DZ47X|AC30)/, "插座"],
-  [/^\d+V\//, "变压器", "BK"],
-  [/^(6L2|E5CC|PD666)/, "仪表"],
-  [/^(AL|AX|OF|LADN|GVAD|GVAE|A9V|VIGI|IOF)/, "附件"],
+  [/^(\d+V\/|JH1-|DG-\d)/, "变压器"],
+  [/^(6L2|E5CC|PD666|SDM\d|PZ\d{2}|PM2\d{3}|DTSU\d|DGG-|7600[34]\d{8}|DGG)/, "仪表"],
+  [/^(AL|AX|OF|LADN|GVAD|GVAE|A9V|VIGI|IOF|3RV29|3VA9|ACS-AP)/, "附件"],
 ];
 
 const prefixes = {
@@ -578,7 +586,50 @@ export function classify(r) {
     brandMap[r.brand?.toUpperCase()] ||
     r.brand ||
     "待核实";
-  const cat = /^NX10/i.test(m) ? "箱体" : (r.cat || entry?.[1] || "其他");
+  const cleanForeignName = (txt) =>
+    txt
+      .replace(/ENTRADA DIGITAL\s*/i, "数字量输入模块 ")
+      .replace(/SALIDA DIGITAL\s*/i, "数字量输出模块 ")
+      .replace(/E\/S DIGITAL\s*/i, "数字量混合模块 ")
+      .replace(/ENTRADA ANALOG\.?\s*/i, "模拟量输入模块 ")
+      .replace(/Clemă de trecere/i, "直通接线端子")
+      .replace(/Clemă de siguranţă|Clemă în serie de siguranţă/i, "保险丝端子")
+      .replace(/Alimentare curent/i, "工业开关电源")
+      .replace(/Sicherungsautomat\s*-?\s*/i, "微型断路器 ")
+      .replace(/INTERRUPTOR AUT\. BORNES TORNILLO.*/i, "电动机保护断路器")
+      .replace(/Steckbares Interface-Relais\s*/i, "中间继电器 ")
+      .replace(/PULSADOR ILUMINADO/i, "带灯按钮")
+      .replace(/LAMPARA DE SENALIZACION/i, "指示灯")
+      .replace(/SK Blue e kylaggregat/i, "机柜制冷空调")
+      .replace(/LED-systembelysning/i, "机柜 LED 照明灯")
+      .replace(/Ihopbyggnadssystem/i, "控制柜体")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const rawName = cleanForeignName((r.name || "").trim());
+  const nameCatFallback = /电流表|电压表/.test(rawName)
+    ? "仪表"
+    : /两孔插座|三孔插座/.test(rawName)
+      ? "插座"
+      : /变频器/.test(rawName)
+        ? "变频器"
+        : /机柜风扇|温控器/.test(rawName)
+          ? "散热温控"
+          : /机柜照明灯/.test(rawName)
+            ? "辅材"
+            : /底座/.test(rawName)
+              ? "继电器底座"
+              : "";
+  const staleCat =
+    !r.cat ||
+    r.cat === "其他" ||
+    r.cat === "未分类" ||
+    (r.cat === "电源" && ((entry && entry[1] !== "电源") || (!entry && nameCatFallback)));
+  const cat = /^NX10/i.test(m)
+    ? "箱体"
+    : staleCat
+      ? entry?.[1] || nameCatFallback || "其他"
+      : r.cat;
   const series =
     r.seriesRaw ||
     entry?.[2] ||
@@ -586,12 +637,15 @@ export function classify(r) {
     "未分组";
   const prefix = prefixes[cat] || "K";
 
-  const rawName = (r.name || "").trim();
   const hasBrandPrefix = rawName.startsWith(brand);
+  const smartCpuMatch = m.match(/-1(SR|ST|CR|CT)\d{2}/i);
+  const smartModelTag = smartCpuMatch ? "CPU " + smartCpuMatch[0].slice(2) : rawName;
   const label =
     cat === "PLC" && m.startsWith("6ES7288")
-      ? m.includes("-1SR")
-        ? rawName
+      ? /-1(SR|ST|CR|CT)/i.test(m)
+        ? rawName && rawName.toUpperCase() !== m
+          ? rawName
+          : smartModelTag
         : "扩展模块 " + m.split("-")[1]
       : rawName && rawName.toUpperCase() !== m
         ? rawName
@@ -607,8 +661,8 @@ export function classify(r) {
   const wNum = Number(r.w) || 0;
   const hNum = Number(r.h) || 0;
 
-  // Enforce 4 wiring points (strictly 2 top + 2 bottom) on all buttons & E-stops (excluding pure pilot lamps)
-  if (cat === "按钮指示" && wNum > 0 && hNum > 0 && !/指示灯|BVB|ND16/i.test(m + rawName)) {
+  // Enforce 4 wiring points (strictly 2 top + 2 bottom) on all buttons & E-stops (excluding pure pilot lamps / signal towers)
+  if (cat === "按钮指示" && wNum > 0 && hNum > 0 && !/指示灯|报警灯塔|BVB|ND16|XVGB/i.test(m + rawName)) {
     const topCount = pins.filter((p0) => p0[3] === "上" || p0[2] >= hNum / 2).length;
     const botCount = pins.length - topCount;
     if (pins.length < 4 || topCount !== 2 || botCount !== 2) {
@@ -648,11 +702,18 @@ export function classify(r) {
     hNum > 0 &&
     (wNum >= 65 || /1SR|1ST|1CR|CPU|121\d|151\d|FX5U|H5U/i.test(m + rawName))
   ) {
+    const isSmart = /6ES7288/i.test(m);
     if (!pins.some(([pn]) => /ETH|PN|LAN|RJ45/i.test(String(pn)))) {
-      pins.push(["ETH/PN", r1(Math.min(wNum - 8, 12)), r1(Math.max(6, hNum * 0.34)), "下", 38]);
+      pins.push([
+        "ETH/PN",
+        r1(isSmart ? wNum * 0.115 : Math.min(wNum - 8, 12)),
+        r1(isSmart ? 6 : Math.max(6, hNum * 0.34)),
+        "下",
+        38,
+      ]);
     }
-    if (/6ES7288/i.test(m) && !pins.some(([pn]) => /RS485/i.test(String(pn)))) {
-      pins.push(["RS485", r1(Math.min(wNum - 8, 28)), r1(Math.max(6, hNum * 0.34)), "下", 38]);
+    if (isSmart && !pins.some(([pn]) => /RS485/i.test(String(pn)))) {
+      pins.push(["RS485", r1(wNum * 0.115), r1(hNum * 0.22), "下", 38]);
     }
   }
   if (cat === "HMI触摸屏" && wNum > 0 && hNum > 0) {

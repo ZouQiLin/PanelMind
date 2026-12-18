@@ -7,7 +7,7 @@ import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { getPaintedCanvas, paintCacheKey } from "./face";
 import { sizes } from "../core/model";
-import { real, depth, checkDoorCollision } from "../engine/route";
+import { real, depth, checkDoorCollision, getPlateDepthOffset } from "../engine/route";
 import { analyzeDoorSwingCollision } from "../engine/auto";
 
 const FRONT_TEX_CACHE = new Map();
@@ -388,9 +388,31 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null, 
     addSideFan(sides[1], 1, H * 0.26, false);
   }
 
-  // Galvanized steel mounting plate
-  const plate = group(root, 0, 0, -D / 2 + 19, 0, 0, W * 0.15);
+  // Galvanized steel mounting plate (auto-centered in deep cabinets >= 500mm, or user-configured)
+  const plateOff = getPlateDepthOffset(p);
+  const plate = group(root, 0, 0, -D / 2 + plateOff, 0, 0, W * 0.15);
   box(plate, 0, 0, -2, p.w, p.h, 4, 0xc2cbd2, 1.6, 0.58, 0.34);
+  // Structural depth-support C-rails when mounting plate sits mid-cabinet
+  if (plateOff > 40) {
+    const railLen = Math.max(20, plateOff - 6);
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        box(
+          root,
+          sx * (W / 2 - 14),
+          sy * (p.h / 2 - 22),
+          -D / 2 + 4 + railLen / 2,
+          14,
+          24,
+          railLen,
+          0x8f9aa3,
+          0.6,
+          0.55,
+          0.4,
+        );
+      }
+    }
+  }
   for (const x of [-1, 1])
     for (const y of [-1, 1]) {
       const bolt = solid(
@@ -1285,7 +1307,7 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null, 
     sync(q, paths, id, lineId = null, nextShowTags = false) {
       if (
         JSON.stringify(q.accessories || {}) !== JSON.stringify(initial.accessories || {}) ||
-        ["width", "height", "depth", "w", "h"].some(
+        ["width", "height", "depth", "w", "h", "platePos", "plateOffsetMm"].some(
           (k) => q[k] !== initial[k],
         ) ||
         q.items.length !== current.items.length

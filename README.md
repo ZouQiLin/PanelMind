@@ -1,125 +1,94 @@
-<div align="center">
+# PanelMind · 智能工业控制柜 2D/3D 排布与加工交付工作台 (v0.4)
 
-# PanelMind · 开源工业电气控制柜 2D/3D 智能设计平台
-
-**从柜体选型、2D 布局、自动分槽布线、3D 数字孪生到 EPLAN 风格 A3 原理图与 CNC 加工交付包的一体化开源工作台**
+> **专注自动化成套控制柜的 2D 排布、3D 装配仿真、智能布线、安装与开孔尺寸加工图交付的开源工业设计工具。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](LICENSE)
-[![Build Windows EXE](https://github.com/ZouQiLin/PanelMind/actions/workflows/release-windows-exe.yml/badge.svg)](https://github.com/ZouQiLin/PanelMind/actions/workflows/release-windows-exe.yml)
-[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](package.json)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](requirements.txt)
-[![DeepWiki](https://img.shields.io/badge/DeepWiki-AI_%E6%BA%90%E7%A0%81%E8%A7%A3%E8%AF%BB-6366f1)](https://deepwiki.com/ZouQiLin/PanelMind)
+[![Release: Windows EXE](https://img.shields.io/badge/Windows-EXE%20Installer-0284c7.svg)](https://github.com/ZouQiLin/PanelMind/releases)
+[![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ed.svg)](Dockerfile)
+[![AI Deploy](https://img.shields.io/badge/AI%20Deploy-llms.txt-7c3aed.svg)](llms.txt)
 
-[一键部署与使用](#-一键部署与安装矩阵) · [AI 助手部署与源码解读](#-ai-一键部署与源码问答) · [核心功能](#-%E6%A0%B8%E5%BF%83%E5%8A%9F%E8%83%BD%E4%B8%8E%E7%89%B9%E6%80%A7) · [Windows EXE 打包](#-windows-exe-%E5%AE%89%E8%A3%85%E5%8C%85%E6%9E%84%E5%BB%BA) · [仓库结构](#-%E4%BB%93%E5%BA%93%E7%9B%AE%E5%BD%95%E7%BB%93%E6%9E%84)
-
-</div>
-
-> ⚠️ **开源说明**：本项目仍在持续迭代完善中，目前定位为面向电气工程师与自动化成套厂的轻量级开源设计工具，欢迎提交 Issue、PR 或扩充元器件库模型。本仓库**已完整内置 3,200+ 工控元器件库（`元器件库/` 与 `library/`）**，个人工程项目目录（`projects/`）默认不上传至 Git。
+PanelMind 面向电气工程师、自动化成套厂与非标设备团队，解决传统电柜设计中**排布耗时长、干涉靠肉眼、开孔尺寸易错、下料靠手工算**的核心痛点——让你在浏览器或桌面端即可完成从**选型排布 → 3D 装配校核 → 沿槽布线 → 一键出加工开孔图与下料清单**的完整成套交付闭环。
 
 ---
 
-## ✨ 核心功能与特性
+## 核心功能亮点
 
-| 模块 | 核心能力 |
-|---|---|
-| **📐 2D 智能布局编辑器** | 安装板 / 前柜门 / 左右侧板多视角编辑；TS35 导轨与 `50×50 mm` 线槽自动对齐；重叠与近槽干涉红/橙预警；双击槽轨尺寸直改；器件图离屏缓存与 `rAF` 拖拽节流，百台器件流畅操作 |
-| **🧊 3D 数字孪生仿真** | Three.js 实时三维柜体；`0°–165°` 开合门扫掠碰撞检查；左侧护套管统一跨门束线、门跨 PE 接地线；爆炸视图、线槽盖开关、密集导线几何合批与 `.glb` 三维总装导出 |
-| **⚡ 14 套工业标准回路** | 内置单相/三相进线+4P防雷、启保停、正反转、**星三角降压 (Y-Δ)**、**变频器 (VFD)**、**双水泵轮换**、S7-200 SMART / **S7-1500+交换机**、4路继电器组、**安全继电器急停**、柜内照明温控及门控按钮灯组，支持自定义宏模板 |
-| **🔀 自动布线与工程校核** | 最短路径入槽布线、强弱电分槽预警（GB 5226.1）、导线线径自动校核、24V DC 电源容量预算、散热功耗与强迫风冷闭环选型 |
-| **📑 EPLAN 风格矢量原理图** | 由 2D 布局连线自动合成目录 (`=AA`) / 配电 (`=DY`) / 控制 (`=KZ`) / PLC (`=PLC`) / 端子 (`=XT`) / 通讯 (`=NET`) A3 多页矢量原理图册，支持等电位线号同步、G1–G5 合规门禁与整册 PDF 打印 |
-| **🏭 加工与交付清单导出** | 一键导出 **整柜 A3 完整交付图册 (PDF)**、安装板与柜门开孔 **CAD DXF**、前柜门 CNC 开孔 SVG/CSV、三维下料线表、号码管打号机清单、导轨/线槽 2 米定长套裁与工业铭牌雕刻 DXF |
-| **📦 完整工控器件库** | 仓库内置 **3,200+ 工控器件**（西门子 S7-200 SMART / S7-1500 / ET 200SP / TP1500、施耐德、明纬、菲尼克斯、威纶通、步科、昆仑通态、正泰、德力西等），支持 **EPLAN `.edz` 与 `.step/.stl/.obj` 3D 模型** 在线导入 |
+### 1. 工业级 2D 排布与全自动尺寸标注
+- **多面协同布局**：支持「安装板 / 前柜门 / 左侧板 / 右侧板」多面切换与多柜项目管理。
+- **全自动尺寸链**：自动标注安装板/柜门总宽与总高、左侧纵向导轨中心距尺寸链（`R1` 及逐段轨距）、槽轨净距（支持双击直接改值）、重叠与近槽告警。
+- **前柜门开孔实时可视化**：在 2D 前柜门视图直接叠加按钮 `Ø22.5` 圆孔、HMI/数显表原厂矩形开孔虚线框、中心十字靶线及 `X/Y` 中心定位坐标。
+- **自定义交互标尺（`M`）**：按 `M` 键在任意视图面按网格吸附拉出多条自定义工程标尺，自动随工程保存并同步导出至 CAD `.dxf`。
+- **实物级 2D 外观绘制**：深度还原西门子 **S7-200 SMART**（含阶梯式 `RS485 X20` DB9 口、信号板槽、DI/DQ 灯排）与 **S7-1200**（冷灰蓝曲面轮廓、开口括号 I/O 矩阵、制式丝印）等主力器件 2D 正视图。
+
+### 2. 3D 真实装配仿真与物理校核
+- **深柜安装板自动居中**：柜深 ≥ 500 mm 的落地控制柜默认将安装板安装在柜体中部，并自动生成 4 根镀锌深度支撑 C 型支架；支持「自动 / 居中 / 靠后 / 自定义距后背距离」灵活切换。
+- **动态关门扫掠干涉检查**：实时校验前门器件（HMI、按钮、仪表）与安装板高大器件的关门碰撞与开门扫掠干涉。
+- **真实 3D 沿槽走线与跨门护套管**：自动沿线槽正交布线、强弱电分槽检测、三相黄绿红相色标识、单点铰链护套管跨门汇线、默认柜门 PE 接地跨接线与 3D 线号标牌。
+- **柜体必备附件**：一键开关门板图纸袋、柜顶 LED 照明灯、侧板散热风机、接地铜排与零地排。
+
+### 3. 3,323+ 工业元器件库（开箱即用，支持 EDZ / STEP 导入）
+- **全面覆盖主流品牌**：西门子、施耐德（**375+ 官方 3D STEP 实体模型，覆盖率 82%+**）、明纬、菲尼克斯、魏德米勒、正泰、ABB、汇川、欧姆龙、三菱、威图、威纶通、昆仑通态、步科等。
+- **高频工控品类齐全**：PLC/IO、HMI 触摸屏、微断/塑壳/马保/双电源 ATS、接触器/热继、中间继电器/固态继电器 SSR/时间继电器/相序保护、信号隔离器/安全栅、开关电源/直流电子熔断器/冗余二极管、变频器/软启动/伺服、特种保险丝端子/双层端子/UKK 大电流分线排、数显电力仪表/报警灯塔、工业交换机/柜门编程维护口、散热温控与 EMI 滤波器。
+- **自动中文清洗与智能去重**：自动清洗原厂 EDZ 外语乱码名称，同品牌同型号同宽度自动择优去重；支持导入原厂 `.edz` 与 `.step / .stp / .stl / .obj` 3D 模型及在线双击补接线点。
+
+### 4. 成套加工与开孔交付中心（一键出车间生产资料）
+- **CAD 安装板布置与柜门开孔尺寸图（`.dxf`）**：带 `DIM` 图层总尺寸链、导轨中心距链、槽轨净距、自定义标尺及前门开孔中心 `(X, Y)` 定位尺寸。
+- **前柜门开孔矢量图（`.svg`）与 CNC 开孔坐标表（`.csv`）**：直接下发钣金厂激光/数冲加工。
+- **全套成套加工生产包（PDF）**：含 BOM 汇总、安装板钻孔坐标表、前柜门开孔图、2000 mm 导轨/线槽定长套裁下料方案。
+- **导线长度下料表 & 号码管打号机清单（`.csv`）**：三维实算导线净长与下料总长，号码管自动拆分 A/B 双端头，适配硕方/兄弟/佳能打号机。
+- **工业铭牌设计工作台**：内置常用国标铭牌模板、一键生成按钮小铭牌并随按钮联动对齐、支持雕刻 `.dxf` 导出。
 
 ---
 
-## 🚀 一键部署与安装矩阵
+## 快速开始与一键部署
 
-### 1. Windows 安装包 / 绿色版（推荐普通用户）
-- 前往 [**GitHub Releases**](https://github.com/ZouQiLin/PanelMind/releases) 下载：
-  - `PanelMind-Setup-x64.exe`：标准 Windows 向导安装包（自动创建桌面快捷方式与卸载程序）
-  - `PanelMind-Windows-x64-Portable.zip`：绿色免安装压缩包，解压后双击 `PanelMind.exe` 即可打开工作台
-- 或通过 GitHub Actions 页面的 [**Build Windows Installer & Portable EXE**](https://github.com/ZouQiLin/PanelMind/actions/workflows/release-windows-exe.yml) 手动触发云端构建下载最新安装包。
+### 方式 1：Windows 桌面版（推荐 · 零环境依赖）
+前往 [GitHub Releases](https://github.com/ZouQiLin/PanelMind/releases) 下载最新版：
+- **标准安装包**：`PanelMind-Setup-x64.exe`（双击安装，自动创建桌面快捷方式）
+- **绿色便携版**：`PanelMind-Windows-x64-Portable.zip`（解压后双击 `PanelMind.exe` 即用）
 
-### 2. Windows 本地源码一键运行（开发者）
-在 Windows PowerShell 中执行以下命令（需提前安装 Python 3.11+ 与 Node.js 20+）：
-```powershell
-git clone https://github.com/ZouQiLin/PanelMind.git ; cd PanelMind
-python -m pip install -r requirements.txt ; npm ci ; npm run build ; python panelmind.py
-```
-启动后自动打开 Chrome 工作台，访问地址：`http://127.0.0.1:18761/`（日常可直接双击根目录 `PanelMind.cmd` 启动）。
-
-### 3. Docker / Docker Compose 一键部署
+### 方式 2：本地源码一键启动（Windows / Linux / macOS）
+需要 Python 3.10+ 与 Node.js 18+：
 ```bash
-git clone https://github.com/ZouQiLin/PanelMind.git && cd PanelMind
+git clone https://github.com/ZouQiLin/PanelMind.git
+cd PanelMind
+npm install
+npm run build
+python panelmind.py
+```
+启动后浏览器自动打开 `http://127.0.0.1:18761/`。
+
+### 方式 3：Docker 一键部署
+```bash
 docker compose up -d --build
-```
-部署完成后访问 `http://localhost:18761/`，工程数据持久化挂载在容器 `/app/data` 卷中。
-
-### 4. 云平台一键部署按钮
-
-| 平台 | 一键链接 | 说明 |
-|---|---|---|
-| **Render** | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ZouQiLin/PanelMind) | 读取仓库 [`render.yaml`](render.yaml) 一键部署免费容器 |
-| **GitHub Codespaces** | [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/ZouQiLin/PanelMind) | 云端零本地环境直接打开代码与运行服务 |
-| **Zeabur / Railway** | 导入仓库 `https://github.com/ZouQiLin/PanelMind` | 自动识别根目录 [`Dockerfile`](Dockerfile) 并监听 `PORT` 启动 |
-
----
-
-## 🤖 AI 一键部署与源码问答
-
-本仓库已内置面向 AI 编程助手的清单文件 [`llms.txt`](llms.txt)，支持以下一键直达链接：
-
-- 🔍 **AI 自动生成仓库源码全景文档**：[**在 DeepWiki 中阅读 PanelMind**](https://deepwiki.com/ZouQiLin/PanelMind)
-- 📄 **AI 上下文协议文件**：[`llms.txt`](https://raw.githubusercontent.com/ZouQiLin/PanelMind/main/llms.txt)
-- 💬 **一键唤起 AI 帮你部署**：
-  - [**用 ChatGPT 引导部署 PanelMind**](https://chatgpt.com/?q=请阅读%20https://raw.githubusercontent.com/ZouQiLin/PanelMind/main/llms.txt%20并一步步带我在本机或%20Docker%20部署运行%20PanelMind%20控制柜工作台)
-  - [**用 Claude 引导部署 PanelMind**](https://claude.ai/new?q=请阅读%20https://raw.githubusercontent.com/ZouQiLin/PanelMind/main/llms.txt%20并帮我分析架构或完成本地/云端一键部署)
-
-> 💡 **把下面这段话直接发给 Cursor / Antigravity / Codex / Claude Code 等本地 AI 助手，即可全自动完成拉取、构建、测试与启动：**
-> ```text
-> 请克隆 https://github.com/ZouQiLin/PanelMind.git 到本地，阅读根目录 llms.txt，自动安装 Node 与 Python 依赖、构建前端 dist、运行 npm test 验证，并帮我启动 PanelMind 工作台服务。
-> ```
-
----
-
-## 📦 Windows `.exe` 安装包构建
-
-如需在本地打包独立的 Windows `.exe` 程序（支持 `PanelMind.exe`、`PanelMind-Windows-x64-Portable.zip` 及 Inno Setup 安装包 `PanelMind-Setup-x64.exe`）：
-
-```powershell
-python -m pip install -r requirements.txt pillow pyinstaller
-npm ci
-python scripts/build_exe.py
+# 访问 http://localhost:18761
 ```
 
-- 打包脚本：[scripts/build_exe.py](scripts/build_exe.py)
-- 安装向导脚本：[scripts/PanelMind.iss](scripts/PanelMind.iss)（本机安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后可自动生成 `PanelMind-Setup-x64.exe`）
-- 自动化发布流水线：[.github/workflows/release-windows-exe.yml](.github/workflows/release-windows-exe.yml)（推送 `v*` 标签即自动生成发布附件）
+### 方式 4：云端一键部署（Render）
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ZouQiLin/PanelMind)
+
+### 方式 5：AI Agent 一键部署
+将仓库中的 [`llms.txt`](https://raw.githubusercontent.com/ZouQiLin/PanelMind/main/llms.txt) 发给你的 AI 编程助手（Antigravity / Cursor / Claude Code / Windsurf 等），即可自动完成环境检测、构建与部署。
 
 ---
 
-## 📁 仓库目录结构
+## 项目结构
 
-| 目录 / 文件 | 用途说明 |
-|---|---|
-| [`src/`](src/) | React 19 + Three.js 前端源码（`core/` 数据模型与规范、`engine/` 自动布局/布线/14套回路/AI成柜、`ui/` 2D/3D/原理图/铭牌界面、`outputs/` DXF/SVG/PDF/BOM 导出） |
-| [`元器件库/`](元器件库/) | **随仓库开源分发**：12 大工控分类目录、`自定义补充/`（含 S7-1500/ET 200SP 满脚位与 TP1500 触摸屏）、原厂型号参数与图片 |
-| [`library/`](library/) | **随仓库开源分发**：`base.json`、`extra.json` 主索引与产品缩略图资源 |
-| [`panelmind.py`](panelmind.py) | 本地与云端服务入口（端口 `18761`，兼容 PyInstaller 打包路径与 Docker `0.0.0.0` 模式） |
-| [`scripts/`](scripts/) | `.edz` 解析器 (`catalog.py`)、Windows `.exe` 打包 (`build_exe.py` / `PanelMind.iss`)、库审计与 3D 转换脚本 |
-| [`tests/`](tests/) | Node 单元测试（`npm test`，39 项工程回归测试）与 Python 服务集成校验（`tests/check_service.py`） |
-| `projects/` *(已忽略)* | 本地用户工程与自动备份目录（已在 `.gitignore` 中排除，不会上传到 GitHub） |
-
----
-
-## 🧪 测试与开发
-
-```powershell
-npm run build                    # 构建 dist/ 运行包
-npm test                         # 运行 39 项核心逻辑与交付包单元测试
-python -B tests/check_service.py # 校验服务接口、器件库完整性与项目管理读写
+```text
+PanelMind/
+├── panelmind.py                # 本地/云端轻量 HTTP 服务与工程持久化后端
+├── src/
+│   ├── core/                   # 工程数据模型、器件分类/校验引擎、端子排生成
+│   ├── engine/                 # 自动布局、沿槽路由、14套标准回路、IO一键成柜
+│   ├── outputs/                # CAD DXF / SVG 开孔图 / PDF 生产包 / BOM / 号码管 / 铭牌
+│   └── ui/                     # 2D 画布、3D Three.js 仿真、2D 实物外观绘制、交付中心
+├── 元器件库/                    # 12 大标准分类目录 + 精选/自定义补充库
+├── library/                    # EPLAN 解析基础库与 3D 映射索引
+├── public/assets/              # 轻量化 3D 实体网格资源
+├── scripts/                    # EDZ/STEP 导入工具与 Windows EXE 打包脚本
+└── tests/                      # 42 项核心工程自动化测试 + 服务接口自检
 ```
 
-## 📄 开源协议
+## 开源协议
 
-基于 [MIT License](LICENSE) 开源发布，欢迎 Star、Fork 与贡献工控元件库模型。
+本项目基于 [MIT License](LICENSE) 开源，欢迎成套电气工程师与开发者提交 Issue、PR 或贡献更多主流品牌 3D 模型。

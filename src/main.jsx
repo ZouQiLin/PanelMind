@@ -75,6 +75,7 @@ import {
   Hand,
   BringToFront,
   Route,
+  Ruler,
   Dot,
   Search,
   Upload,
@@ -255,6 +256,7 @@ function App({ initial }) {
     [threePhaseWire, setThreePhaseWire] = state(false),
     [hoverDevKey, setHoverDevKey] = state(null),
     [hoverPinKey, setHoverPinKey] = state(null),
+    [draftRuler, setDraftRuler] = state(null),
     [termCfg, setTermCfg] = state({
       seriesId: "uk25",
       tag: "X1",
@@ -860,7 +862,14 @@ function App({ initial }) {
     const [x, y] = point(e);
     if (mode === "平移" || e.button === 1)
       drag.current = { type: "pan", x: e.clientX, y: e.clientY, view };
-    else if (["导轨", "线槽"].includes(mode))
+    else if (mode === "标尺") {
+      const sx = snap ? step(x, grid) : round(x);
+      const sy = snap ? step(y, grid) : round(y);
+      drag.current = { type: "ruler", x1: sx, y1: sy };
+      setDraftRuler({ face, x1: sx, y1: sy, x2: sx, y2: sy });
+      try { stage.current.setPointerCapture(e.pointerId); } catch {}
+      return;
+    } else if (["导轨", "线槽"].includes(mode))
       drag.current = { type: "draw", x, y, p, key: uid() };
     else if (mode === "补点" && o && !rails(o)) {
       const name = prompt("新接线点名称", "P" + (o.pins.length + 1));
@@ -947,6 +956,11 @@ function App({ initial }) {
       });
     else if (d.type === "marquee") {
       setMarquee({ x1: d.x, y1: d.y, x2: x, y2: y });
+    } else if (d.type === "ruler") {
+      const ex = snap ? step(x, grid) : round(x);
+      const ey = snap ? step(y, grid) : round(y);
+      setDraftRuler({ face, x1: d.x1, y1: d.y1, x2: ex, y2: ey });
+      return;
     } else if (d.type === "move") {
       pendingMoveRef.current = { x, y, d };
       if (!moveRafRef.current) {
@@ -1030,6 +1044,15 @@ function App({ initial }) {
     const d = drag.current;
     drag.current = null;
     setDragging(false);
+    if (d?.type === "ruler") {
+      if (draftRuler && Math.hypot(draftRuler.x2 - draftRuler.x1, draftRuler.y2 - draftRuler.y1) >= 5) {
+        const nextRuler = { ...draftRuler, id: uid() };
+        commit({ ...p, rulers: [...(p.rulers || []), nextRuler] });
+        notice(`已添加自定义标尺：${round(Math.hypot(nextRuler.x2 - nextRuler.x1, nextRuler.y2 - nextRuler.y1))} mm`);
+      }
+      setDraftRuler(null);
+      return;
+    }
     if (d?.type === "marquee") {
       if (marquee) {
         const minX = Math.min(marquee.x1, marquee.x2),
@@ -1338,7 +1361,7 @@ function App({ initial }) {
         return;
       }
       if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-        const toolKeys = { v: "选择", h: "平移", r: "导轨", d: "线槽", w: "接线" };
+        const toolKeys = { v: "选择", h: "平移", r: "导轨", d: "线槽", w: "接线", m: "标尺" };
         if (toolKeys[k]) {
           e.preventDefault();
           if (e.target?.tagName === "SELECT") e.target.blur();
@@ -1362,10 +1385,10 @@ function App({ initial }) {
           setLibOpen((v) => !v);
           return;
         }
-        if (["1", "2", "3", "4", "5"].includes(k)) {
+        if (["1", "2", "3", "4"].includes(k)) {
           e.preventDefault();
           if (e.target?.tagName === "SELECT") e.target.blur();
-          const nextView = ["2D", "分屏", "3D", "原理图", "铭牌设计"][+k - 1];
+          const nextView = ["2D", "分屏", "3D", "铭牌设计"][+k - 1];
           setLayout(nextView);
           fit();
           change("选择");
@@ -1503,7 +1526,7 @@ function App({ initial }) {
         </div>
         <span />
         <div className="switch">
-          {["2D", "分屏", "3D", "原理图", "铭牌设计"].map((n, idx) => (
+          {["2D", "分屏", "3D", "铭牌设计"].map((n, idx) => (
             <button
               key={n}
               title={`切换至 ${n} 视图（快捷键 ${idx + 1}）`}
@@ -1615,12 +1638,12 @@ function App({ initial }) {
           />
         </div>
         <div className="tool-group">
-          {["选择", "平移", "导轨", "线槽", "接线"].map((m, i) => {
-            const hk = ["V", "H", "R", "D", "W"][i];
+          {["选择", "平移", "导轨", "线槽", "接线", "标尺"].map((m, i) => {
+            const hk = ["V", "H", "R", "D", "W", "M"][i];
             return (
               <Btn
                 key={m}
-                icon={[MousePointer2, Hand, PanelTop, BringToFront, Route][i]}
+                icon={[MousePointer2, Hand, PanelTop, BringToFront, Route, Ruler][i]}
                 label={`${m}(${hk})`}
                 title={`${m}工具（快捷键 ${hk}）`}
                 active={m === mode}
@@ -2157,8 +2180,20 @@ function App({ initial }) {
                       wireInfo={wireInfo}
                     />
                   )}
-                  {layers.dim && face === 0 && (
-                    <StageDimsLayer W={W} H={H} elements={elements} onEditDim={onEditDim} />
+                  {(layers.dim || (p.rulers?.length > 0) || draftRuler) && (
+                    <StageDimsLayer
+                      W={W}
+                      H={H}
+                      face={face}
+                      elements={elements}
+                      rulers={p.rulers || []}
+                      draftRuler={draftRuler}
+                      onEditDim={onEditDim}
+                      onDeleteRuler={(rid) => {
+                        commit({ ...p, rulers: (p.rulers || []).filter((x) => x.id !== rid) });
+                        notice("已删除自定义标尺");
+                      }}
+                    />
                   )}
               {marquee && (
                 <div

@@ -2730,3 +2730,42 @@ main.lib-collapsed > aside:first-of-type {
   font-weight: 700;
   font-size: 11.5px;
 }
+
+/* Reorganized component library macro-group tabs & quick brand chips */
+.lib-group-tabs,
+.lib-brand-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.lib-chip {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.45;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d8e1e8);
+  background: var(--bg-soft, #f4f7f9);
+  color: var(--ink, #1e293b);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.lib-chip:hover {
+  border-color: #0d9488;
+  color: #0f766e;
+}
+.lib-chip.active {
+  background: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+  font-weight: 600;
+}
+.lib-chip.subtle {
+  font-size: 10.5px;
+  padding: 1.5px 6px;
+}
+.lib-chip.subtle.active {
+  background: #1e293b;
+  border-color: #1e293b;
+  color: #ffffff;
+}

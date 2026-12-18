@@ -1,0 +1,301 @@
+[
+  {
+    "archive": "A9A26904_3D-simplified.stp",
+    "stpName": "A9A26904_3D-simplified.stp",
+    "stpHeaderName": "1664454263775_ASM",
+    "stp_sha256": "38f7669322b63c7e15d7659025c9de36a882c1f0ccb664802c6989dba261258e",
+    "mesh": "cad20e9db49bdab",
+    "dims": [
+      13.05,
+      86.3,
+      73.08
+    ],
+    "triangles": 1736
+  },
+  {
+    "archive": "download (1).zip",
+    "stpName": "SB115447_3D-simplified.stp",
+    "stpHeaderName": "IC65N-3P-3D_ASM",
+    "stp_sha256": "7a1dde939897b89fcfd09c7a57c6edcb5458fd49ea126f6aec053d6c3a9ff309",
+    "mesh": "cad44722b761803",
+    "dims": [
+      53.1,
+      95.39,
+      73.68
+    ],
+    "triangles": 7644
+  },
+  {
+    "archive": "download (10).zip",
+    "stpName": "MCADPP0003728_3D-simplified.stp",
+    "stpHeaderName": "LC1D25-38-3D_ASM",
+    "stp_sha256": "87bf0cabe78cf3b8c76aa5289540108f8f33ecf272c440c210cbbd6aa9e6bb3f",
+    "mesh": "cada47be564887e",
+    "dims": [
+      44.8,
+      84.8,
+      91.85
+    ],
+    "triangles": 7958
+  },
+  {
+    "archive": "download (11).zip",
+    "stpName": "MCADPP0003734_3D-simplified.stp",
+    "stpHeaderName": "LC1D40-80A-3D_ASM",
+    "stp_sha256": "17147c64b97532a381e8d60ad4aefb493822966723e7b9e56cf340e39151c791",
+    "mesh": "cad47c98d3f5150",
+    "dims": [
+      54.8,
+      121.22,
+      116.98
+    ],
+    "triangles": 10682
+  },
+  {
+    "archive": "download (12).zip",
+    "stpName": "LC1D80D5_3D-simplified.stp",
+    "stpHeaderName": "LC1D80-95XX-3D_ASM",
+    "stp_sha256": "495a7219206089d945401d26e34d507d2ce52ffa802dbe1bb4d3b68a009567e1",
+    "mesh": "cad58d655d9dce3",
+    "dims": [
+      84.5,
+      127,
+      124.64
+    ],
+    "triangles": 14990
+  },
+  {
+    "archive": "download (13).zip",
+    "stpName": "MCADPD0004368_3D-simplified.stp",
+    "stpHeaderName": "LADN22-3D_ASM",
+    "stp_sha256": "2cb96ec4c5b8196006bf43d084d06b564ed6f0d099c0b53d70a34ae4189d2510",
+    "mesh": "cad30c7efc13441",
+    "dims": [
+      43.9,
+      47,
+      40.5
+    ],
+    "triangles": 5352
+  },
+  {
+    "archive": "download (14).zip",
+    "stpName": "SB115135_3D-simplified.stp",
+    "stpHeaderName": "1725880349291_ASM",
+    "stp_sha256": "4ef08d990db959021e4cfaaedb9a1bbec61cbfaa51ec4a09d2140281d7c41fd2",
+    "mesh": "cadfbdf8f62d1b0",
+    "dims": [
+      44.81,
+      65.04,
+      70.52
+    ],
+    "triangles": 5546
+  },
+  {
+    "archive": "download (15).zip",
+    "stpName": "MCADPP0003744_3D-simplified.stp",
+    "stpHeaderName": " ",
+    "stp_sha256": "d6907fc00beb6248a3e092550904b5c3e65e4998a920ce9ddcb543379e7148dc",
+    "mesh": "cad9cf1e1dbf991",
+    "dims": [
+      54.8,
+      76.56,
+      111.21
+    ],
+    "triangles": 1680
+  },
+  {
+    "archive": "download (16).zip",
+    "stpName": "RXMnLB2nn_3D-CAD-Simpl.stp",
+    "stpHeaderName": "RXM2LB2BD.stp",
+    "stp_sha256": "f6f914598b821bcaa2015bd9d17162fe7c6b4919029dab0847ed46571cae814e",
+    "mesh": "cadbd2cff8a1ba6",
+    "dims": [
+      21,
+      27.3,
+      45.65
+    ],
+    "triangles": 14893
+  },
+  {
+    "archive": "download (17).zip",
+    "stpName": "RXZE1M2C_3D-CAD-Simpl.stp",
+    "stpHeaderName": "RXZE1M2C.STEP",
+    "stp_sha256": "1eaa3c0af95861c9108b5e97439b84f036bc2dcbb38a3329d657ce5080b7a3cb",
+    "mesh": "cad007dd59e1298",
+    "dims": [
+      22,
+      75.1,
+      30.65
+    ],
+    "triangles": 50942
+  },
+  {
+    "archive": "download (19).zip",
+    "stpName": "MCADID0000959_3D-simplified.stp",
+    "stpHeaderName": "atv610d11n4.stp",
+    "stp_sha256": "95c28fe29871b5953d94937d8857dd240929054fcb6039d65863b3486d661608",
+    "mesh": "cad8f55b570a9fc",
+    "dims": [
+      171.01,
+      359.8,
+      229.5
+    ],
+    "triangles": 17010
+  },
+  {
+    "archive": "download (2).zip",
+    "stpName": "MCADFD0000984_3D-simplified.stp",
+    "stpHeaderName": "SB103301_3D-SIMPLIFIED_ASM",
+    "stp_sha256": "85770193f564e43f010248651dce567aa9f3a90de25b48a058f0c7081f9d8912",
+    "mesh": "cad198e48a80c09",
+    "dims": [
+      17.7,
+      90.4,
+      74.98
+    ],
+    "triangles": 4590
+  },
+  {
+    "archive": "download (20).zip",
+    "stpName": "MCADPD0003997_3D-simplified.stp",
+    "stpHeaderName": "GV2ME10-3D_ASM",
+    "stp_sha256": "fa621c0641b9cb95a635c68af9e0c4063d5bc7c0de94fc4d0c95db81ba162423",
+    "mesh": "cad6ff2e9fbd118",
+    "dims": [
+      44.5,
+      89,
+      77.75
+    ],
+    "triangles": 3872
+  },
+  {
+    "archive": "download (21).zip",
+    "stpName": "GV3P80_3D-simplified.stp",
+    "stpHeaderName": "GV3P80-3D_ASM",
+    "stp_sha256": "6aa92be18438819f82d84f9e00e914eb35df2b6a626ae4427e8e1ef287068f8d",
+    "mesh": "cad4197bbaed0db",
+    "dims": [
+      54.8,
+      132.3,
+      136.23
+    ],
+    "triangles": 11422
+  },
+  {
+    "archive": "download (22).zip",
+    "stpName": "MCADID0000961_3D-simplified.stp",
+    "stpHeaderName": "atv610d30n4.stp",
+    "stp_sha256": "517ed1b68c0e60d7846d0b4cd92ea6318e680a905b4a802099da771c8fc8890a",
+    "mesh": "cad5dd30abe0ff9",
+    "dims": [
+      226.01,
+      268,
+      671.97
+    ],
+    "triangles": 39796
+  },
+  {
+    "archive": "download (23).zip",
+    "stpName": "MCADID0000848_3D-simplified.stp",
+    "stpHeaderName": "soft_start_ats22d17s6.stp",
+    "stp_sha256": "aa913138dae4b722d64acf9c0b7bbcceef2a287cfc04b6e24959efcc0b6b35f3",
+    "mesh": "cadfe15cf73be58",
+    "dims": [
+      131.75,
+      265,
+      249.4
+    ],
+    "triangles": 19361
+  },
+  {
+    "archive": "download (3).zip",
+    "stpName": "MCADPP0000044_3D-simplified.stp",
+    "stpHeaderName": "C25W35E250_3D-SIMPLIFIED_ASM",
+    "stp_sha256": "92f95e822574948516b35f38f8d7953deefc3695b1b17d35ccb3f037914f1b16",
+    "mesh": "cad04b3f401aff1",
+    "dims": [
+      104.7,
+      161.24,
+      122.56
+    ],
+    "triangles": 24676
+  },
+  {
+    "archive": "download (5).zip",
+    "stpName": "MCADID0005103_3D-simplified.stp",
+    "stpHeaderName": "MCADID0005103_3D-SIMPLIFIED_ASM",
+    "stp_sha256": "43e5ba455aa6000b9c808d39701bfc5e0f63641eb15169b81464bba4818f7d2e",
+    "mesh": "cadc7a32a10bf2a",
+    "dims": [
+      30.4,
+      39.8,
+      54.15
+    ],
+    "triangles": 24732
+  },
+  {
+    "archive": "download (6).zip",
+    "stpName": "XB2BS542C_3D-CAD.stp",
+    "stpHeaderName": "XB2BS542C.STEP",
+    "stp_sha256": "fd56ac9074c1595abb07d1854779c35b32260eba00f8c444dd867719bdb28b8b",
+    "mesh": "cadb63e065daec7",
+    "dims": [
+      39.99,
+      40,
+      69.52
+    ],
+    "triangles": 12657
+  },
+  {
+    "archive": "download (7).zip",
+    "stpName": "XB2BVB1LC.stp",
+    "stpHeaderName": "XB2BVB1LC_ASM_ASM_ASM",
+    "stp_sha256": "db9be254886023c0099133b8dd68fd127252f7edd28eae791cb6612032f84dda",
+    "mesh": "cad98ac2b2c67a0",
+    "dims": [
+      29.5,
+      52.75,
+      29.5
+    ],
+    "triangles": 21018
+  },
+  {
+    "archive": "download (8).zip",
+    "stpName": "MCADID0000724_3D-simplified.stp",
+    "stpHeaderName": "tm221ce24r.stp",
+    "stp_sha256": "9f60ea4e295032af8facfb90432e74591dcaebc701240881f70b59150cf061af",
+    "mesh": "cad41db30a90729",
+    "dims": [
+      110,
+      106.2,
+      75.9
+    ],
+    "triangles": 10268
+  },
+  {
+    "archive": "download (9).zip",
+    "stpName": "MCADID0000735_3D-simplified.stp",
+    "stpHeaderName": "tm241ce24r.stp",
+    "stp_sha256": "3ef5a7fcfb796f9ab91e1ce077ebc24d467411460a7a4db3bfcea3e2ba797ef6",
+    "mesh": "cadd7dafcac9cb1",
+    "dims": [
+      150.27,
+      95,
+      102.1
+    ],
+    "triangles": 35962
+  },
+  {
+    "archive": "download.zip",
+    "stpName": "MCADFD0001714_3D-simplified.stp",
+    "stpHeaderName": "SB103302_3D-SIMPLIFIED_ASM",
+    "stp_sha256": "1d4d30680a940bc664b94cddd5e9a43522e681754ea8202c777ba08f310409c8",
+    "mesh": "cadbd0e50db2e54",
+    "dims": [
+      35.4,
+      90.4,
+      74.98
+    ],
+    "triangles": 7110
+  }
+]

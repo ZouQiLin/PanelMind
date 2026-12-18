@@ -1,5 +1,6 @@
 import React, { memo, useMemo } from "react";
 import Front, { Photo } from "./face";
+import { getPartCutout } from "../core/engineering";
 
 const rails = (o) => o?.kind === "rail" || o?.kind === "duct";
 const round = (n) => Math.round(n * 10) / 10;
@@ -396,7 +397,16 @@ export const StageWiresLayer = memo(function StageWiresLayer({
   );
 });
 
-export const StageDimsLayer = memo(function StageDimsLayer({ W, H, elements, onEditDim }) {
+export const StageDimsLayer = memo(function StageDimsLayer({
+  W,
+  H,
+  face = 0,
+  elements,
+  rulers = [],
+  draftRuler = null,
+  onEditDim,
+  onDeleteRuler,
+}) {
   const dimLines = useMemo(() => {
     const rails0 = elements.filter((o) => o.kind === "rail").sort((a, b) => a.y - b.y);
     const hDucts = elements.filter((o) => o.kind === "duct" && o.w > o.h).sort((a, b) => a.y - b.y);
@@ -458,9 +468,9 @@ export const StageDimsLayer = memo(function StageDimsLayer({ W, H, elements, onE
           r1Key: r.key,
           r2Key: nr.key,
           value: pitch,
-          x1: W / 2,
+          x1: -16,
           y1: cy1,
-          x2: W / 2,
+          x2: -16,
           y2: cy2,
           label: `轨距 ${pitch}`,
           warn: false,
@@ -468,6 +478,21 @@ export const StageDimsLayer = memo(function StageDimsLayer({ W, H, elements, onE
         });
       }
     });
+    if (rails0.length) {
+      const cy0 = round(rails0[0].y + rails0[0].h / 2);
+      out.push({
+        key: "r0-top",
+        type: "r0",
+        value: cy0,
+        x1: -16,
+        y1: 0,
+        x2: -16,
+        y2: cy0,
+        label: `R1 ${cy0}`,
+        subtle: true,
+        readOnly: true,
+      });
+    }
     if (vDucts.length) {
       const ld = vDucts[0];
       if (ld.x >= 4) {
@@ -486,9 +511,57 @@ export const StageDimsLayer = memo(function StageDimsLayer({ W, H, elements, onE
     return out;
   }, [elements, W, H]);
 
-  if (!dimLines.length) return null;
+  const doorCutouts = useMemo(() => {
+    if (face !== 1) return [];
+    const list = [];
+    for (const o of elements) {
+      if (rails(o)) continue;
+      const cut = getPartCutout(o);
+      if (!cut) continue;
+      const cx = round(o.x + o.w / 2);
+      const cy = round(o.y + o.h / 2);
+      list.push({
+        key: o.key,
+        tag: o.tag,
+        cx,
+        cy,
+        cut,
+        label: cut.shape === "circle" ? `${o.tag} Ø${cut.dia}` : `${o.tag} ${cut.w}×${cut.h}`,
+        coord: `X=${cx} Y=${cy}`,
+      });
+    }
+    return list;
+  }, [elements, face]);
+
+  const activeRulers = useMemo(() => {
+    const arr = (rulers || []).filter((r) => (r.face ?? 0) === face);
+    return draftRuler ? [...arr, { ...draftRuler, id: "__draft__", isDraft: true }] : arr;
+  }, [rulers, draftRuler, face]);
+
   return (
-    <svg width={W} height={H} style={{ pointerEvents: "none", zIndex: 4 }}>
+    <svg width={W} height={H} style={{ pointerEvents: "none", zIndex: 4, overflow: "visible" }}>
+      {/* Overall Board / Door Outer Dimension Chain */}
+      <g opacity="0.9">
+        {/* Top overall width */}
+        <line x1={0} y1={-16} x2={W} y2={-16} stroke="#334155" strokeWidth="0.9" />
+        <line x1={0} y1={-20} x2={0} y2={-4} stroke="#334155" strokeWidth="0.7" />
+        <line x1={W} y1={-20} x2={W} y2={-4} stroke="#334155" strokeWidth="0.7" />
+        <rect x={W / 2 - 28} y={-23} width="56" height="13" rx="2.5" fill="rgba(255,255,255,0.95)" stroke="#334155" strokeWidth="0.7" />
+        <text x={W / 2} y={-13.8} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#0f172a">
+          {round(W)} mm
+        </text>
+        {/* Right overall height */}
+        <line x1={W + 16} y1={0} x2={W + 16} y2={H} stroke="#334155" strokeWidth="0.9" />
+        <line x1={W + 4} y1={0} x2={W + 20} y2={0} stroke="#334155" strokeWidth="0.7" />
+        <line x1={W + 4} y1={H} x2={W + 20} y2={H} stroke="#334155" strokeWidth="0.7" />
+        <g transform={`translate(${W + 16}, ${H / 2}) rotate(90)`}>
+          <rect x={-28} y={-7} width="56" height="13" rx="2.5" fill="rgba(255,255,255,0.95)" stroke="#334155" strokeWidth="0.7" />
+          <text x={0} y={2.5} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#0f172a">
+            {round(H)} mm
+          </text>
+        </g>
+      </g>
+
       {dimLines.map((dl) => {
         const col = dl.warn ? "#dc2626" : dl.subtle ? "#0284c7" : "#007d78";
         const mx = (dl.x1 + dl.x2) / 2;
@@ -517,17 +590,112 @@ export const StageDimsLayer = memo(function StageDimsLayer({ W, H, elements, onE
             )}
             <g
               className="dim-badge-edit"
-              style={{ pointerEvents: "auto", cursor: "pointer" }}
+              style={{ pointerEvents: dl.readOnly ? "none" : "auto", cursor: dl.readOnly ? "default" : "pointer" }}
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => {
+                if (dl.readOnly) return;
                 e.stopPropagation();
                 onEditDim(dl);
               }}
             >
-              <title>双击手动修改尺寸 (mm)</title>
+              {!dl.readOnly && <title>双击手动修改尺寸 (mm)</title>}
               <rect x={mx - 23} y={my - 6.5} width="46" height="13" rx="2.5" fill="rgba(255,255,255,0.95)" stroke={col} strokeWidth="0.8" />
               <text x={mx} y={my + 2.8} textAnchor="middle" fontSize="7.5" fontWeight="bold" fill={col}>
                 {dl.label}
+              </text>
+            </g>
+          </g>
+        );
+      })}
+
+      {/* Front Door Cutout Outlines & Center Coordinate Callouts */}
+      {doorCutouts.map((c) => (
+        <g key={"cut-" + c.key}>
+          {c.cut.shape === "circle" ? (
+            <circle cx={c.cx} cy={c.cy} r={c.cut.dia / 2} fill="none" stroke="#dc2626" strokeWidth="1.1" strokeDasharray="3 2" />
+          ) : (
+            <rect
+              x={c.cx - c.cut.w / 2}
+              y={c.cy - c.cut.h / 2}
+              width={c.cut.w}
+              height={c.cut.h}
+              fill="none"
+              stroke="#dc2626"
+              strokeWidth="1.2"
+              strokeDasharray="4 2"
+            />
+          )}
+          <line x1={c.cx - 8} y1={c.cy} x2={c.cx + 8} y2={c.cy} stroke="#dc2626" strokeWidth="0.8" />
+          <line x1={c.cx} y1={c.cy - 8} x2={c.cx} y2={c.cy + 8} stroke="#dc2626" strokeWidth="0.8" />
+          <line x1={0} y1={c.cy} x2={c.cx} y2={c.cy} stroke="#ef4444" strokeWidth="0.55" strokeDasharray="2 3" opacity="0.65" />
+          <line x1={c.cx} y1={0} x2={c.cx} y2={c.cy} stroke="#ef4444" strokeWidth="0.55" strokeDasharray="2 3" opacity="0.65" />
+          <rect
+            x={c.cx - 34}
+            y={c.cy + (c.cut.shape === "circle" ? c.cut.dia / 2 + 4 : c.cut.h / 2 + 4)}
+            width="68"
+            height="20"
+            rx="2.5"
+            fill="rgba(255,255,255,0.95)"
+            stroke="#dc2626"
+            strokeWidth="0.7"
+          />
+          <text
+            x={c.cx}
+            y={c.cy + (c.cut.shape === "circle" ? c.cut.dia / 2 + 12.5 : c.cut.h / 2 + 12.5)}
+            textAnchor="middle"
+            fontSize="6.8"
+            fontWeight="bold"
+            fill="#b91c1c"
+          >
+            {c.label}
+          </text>
+          <text
+            x={c.cx}
+            y={c.cy + (c.cut.shape === "circle" ? c.cut.dia / 2 + 20.5 : c.cut.h / 2 + 20.5)}
+            textAnchor="middle"
+            fontSize="6.4"
+            fill="#475569"
+          >
+            {c.coord}
+          </text>
+        </g>
+      ))}
+
+      {/* Custom Interactive Rulers (标尺工具) */}
+      {activeRulers.map((rl) => {
+        const dx = round(Math.abs(rl.x2 - rl.x1));
+        const dy = round(Math.abs(rl.y2 - rl.y1));
+        const dist = round(Math.hypot(dx, dy));
+        const mx = (rl.x1 + rl.x2) / 2;
+        const my = (rl.y1 + rl.y2) / 2;
+        const txt = dx > 1 && dy > 1 ? `${dist}mm (${dx}×${dy})` : `${dist} mm`;
+        const bw = Math.max(46, txt.length * 4.5 + 12);
+        return (
+          <g key={rl.id}>
+            <line
+              x1={rl.x1}
+              y1={rl.y1}
+              x2={rl.x2}
+              y2={rl.y2}
+              stroke="#d97706"
+              strokeWidth="1.4"
+              strokeDasharray={rl.isDraft ? "4 2" : undefined}
+            />
+            <circle cx={rl.x1} cy={rl.y1} r="2.6" fill="#d97706" stroke="#fff" strokeWidth="0.7" />
+            <circle cx={rl.x2} cy={rl.y2} r="2.6" fill="#d97706" stroke="#fff" strokeWidth="0.7" />
+            <g
+              style={{ pointerEvents: rl.isDraft ? "none" : "auto", cursor: rl.isDraft ? "default" : "pointer" }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                if (rl.isDraft || !onDeleteRuler) return;
+                e.stopPropagation();
+                onDeleteRuler(rl.id);
+              }}
+            >
+              {!rl.isDraft && <title>点击删除此自定义标尺</title>}
+              <rect x={mx - bw / 2} y={my - 7} width={bw} height="14" rx="3" fill="#fffbeb" stroke="#d97706" strokeWidth="0.9" />
+              <text x={mx} y={my + 2.8} textAnchor="middle" fontSize="7.4" fontWeight="bold" fill="#b45309">
+                {txt}{rl.isDraft ? "" : " ×"}
               </text>
             </g>
           </g>

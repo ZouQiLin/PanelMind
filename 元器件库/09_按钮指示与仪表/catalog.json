@@ -27,7 +27,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadc7a32a10bf2a",
+    "axes": "012"
   },
   {
     "id": "XB2BA42C",
@@ -57,7 +59,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadc7a32a10bf2a",
+    "axes": "012"
   },
   {
     "id": "XB2BS542C",
@@ -87,7 +91,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadb63e065daec7",
+    "axes": "012"
   },
   {
     "id": "XB2BD33C",
@@ -131,7 +137,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cadc7a32a10bf2a",
+    "axes": "012"
   },
   {
     "id": "XB2BVB3LC",
@@ -161,7 +169,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad98ac2b2c67a0",
+    "axes": "012"
   },
   {
     "id": "XB2BVB4LC",
@@ -191,7 +201,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad98ac2b2c67a0",
+    "axes": "012"
   },
   {
     "id": "XB2BVB5LC",
@@ -221,7 +233,9 @@
         12
       ]
     ],
-    "curated": true
+    "curated": true,
+    "mesh": "cad98ac2b2c67a0",
+    "axes": "012"
   },
   {
     "id": "CHINT.ND16-22DS-G",

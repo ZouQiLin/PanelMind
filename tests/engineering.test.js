@@ -17,7 +17,7 @@ import {
   generateNameplateDxf,
 } from "../src/outputs/nameplate.js";
 import { blank, valid, prep, wiredDemo } from "../src/core/model.js";
-import { inspect, checkDoorCollision, auditElectrical } from "../src/engine/route.js";
+import { inspect, checkDoorCollision, auditElectrical, getPlateDepthOffset } from "../src/engine/route.js";
 import {
   autoLayout,
   analyzeDucts,
@@ -975,4 +975,74 @@ test("V2.5: 4脚按钮/网线通讯页/接触器辅助触点附件/柜体默认�
   assert.equal(netRoute.doorPath[0][1], netRoute.hingeY);
   assert.equal(btnRoute.doorPath[0][0], 26);
   assert.equal(btnRoute.doorPath[0][1], btnRoute.hingeY);
+});
+
+test("库分类脏数据清洗、S7-200 SMART 命名与 P1 补充库校验", () => {
+  assert.equal(classify({ brand: "ABB", cat: "电源", model: "S202-C10", name: "MCB" }).cat, "断路器");
+  assert.equal(classify({ brand: "ABB", cat: "电源", model: "SF202-C16", name: "SF202-C16" }).cat, "断路器");
+  assert.equal(classify({ brand: "菲尼克斯", cat: "电源", model: "ST 2,5", name: "Clemă" }).cat, "端子");
+  assert.equal(classify({ brand: "威图", cat: "电源", model: "SZ.2500210", name: "LED" }).cat, "辅材");
+  assert.equal(classify({ brand: "威图", cat: "电源", model: "SK.3304500", name: "Cooling" }).cat, "散热温控");
+  assert.equal(classify({ brand: "深川", cat: "电源", model: "S350-G11/P15T4B", name: "S350-G11/P15T4B" }).cat, "变频器");
+  assert.equal(classify({ brand: "魏德米勒", cat: "电源", model: "DRM270024LT+FS 2CO ECO", name: "DRM" }).cat, "继电器");
+  assert.equal(classify({ brand: "西门子", model: "3RV2011-1AA15", name: "MPCB" }).cat, "断路器");
+  assert.equal(classify({ brand: "ABB", model: "XT2N 160 TMA 100-1000 3p F F", name: "XT2N" }).cat, "断路器");
+  assert.equal(classify({ brand: "西门子", model: "6GK7542-5DX00-0XE0", name: "通讯模块" }).cat, "通信网络");
+
+  const st40 = classify({
+    brand: "SIE",
+    cat: "PLC",
+    model: "6ES7288-1ST40-0AA0",
+    name: "CPU ST40",
+    w: 125,
+    h: 100,
+    d: 81,
+    pins: [["L+", 7, 98, "上", 42]],
+  });
+  assert.equal(st40.brand, "西门子");
+  assert.equal(st40.name, "西门子 CPU ST40");
+  assert.ok(st40.pins.some(([pn]) => pn === "RS485"));
+
+  const p1Items = JSON.parse(fs.readFileSync("元器件库/自定义补充/INDUSTRIAL_P1_PACK.json", "utf8"));
+  assert.ok(p1Items.length >= 40);
+  const seen = new Set();
+  for (const item of p1Items) {
+    assert.ok(item.id && !seen.has(item.id), item.id);
+    seen.add(item.id);
+    assert.ok(item.w > 0 && item.h > 0 && item.d > 0, item.id);
+    assert.ok(Array.isArray(item.pins) && item.pins.length > 0, item.id);
+    for (const pin of item.pins) {
+      assert.ok(
+        pin[1] >= 0 && pin[1] <= item.w && pin[2] >= 0 && pin[2] <= item.h,
+        `${item.id} pin ${pin[0]} out of bounds`,
+      );
+    }
+    const c = classify(item);
+    assert.equal(c.cat, item.cat, item.id);
+  }
+});
+
+test("深柜安装板自动居中与可配置前后深度偏移", () => {
+  assert.equal(getPlateDepthOffset({ depth: 250 }), 19);
+  assert.equal(getPlateDepthOffset({ depth: 400 }), 19);
+  assert.equal(getPlateDepthOffset({ depth: 600 }), 288);
+  assert.equal(getPlateDepthOffset({ depth: 800 }), 384);
+  assert.equal(getPlateDepthOffset({ depth: 800, platePos: "back" }), 19);
+  assert.equal(getPlateDepthOffset({ depth: 400, platePos: "center" }), 192);
+  assert.equal(getPlateDepthOffset({ depth: 800, platePos: "custom", plateOffsetMm: 320 }), 320);
+});
+
+test("CAD DXF 导出包含总尺寸链、导轨中心距链、前门开孔坐标及自定义标尺", () => {
+  const parts = prep(JSON.parse(fs.readFileSync("library/base.json", "utf8")));
+  const p = {
+    ...wiredDemo(parts),
+    rulers: [{ id: "r1", face: 0, x1: 50, y1: 100, x2: 200, y2: 100 }],
+  };
+  const dxf = generateLayoutDxf(p, inspect(p).routes);
+  assert.ok(dxf.includes(`${p.w} mm`));
+  assert.ok(dxf.includes(`${p.h} mm`));
+  assert.ok(dxf.includes(`${p.width} mm`));
+  assert.ok(dxf.includes("R1="));
+  assert.ok(dxf.includes("150mm"));
+  assert.ok(dxf.includes("SB1 D22.5"));
 });

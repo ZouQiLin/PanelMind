@@ -237,15 +237,34 @@ function makeQuerySolver(base, realItems) {
   };
 }
 
+export function getPlateDepthOffset(p) {
+  const D = Number(p?.depth) || 250;
+  const mode = p?.platePos || "auto";
+  if (mode === "back") return 19;
+  if (mode === "custom") {
+    const val = Number(p?.plateOffsetMm);
+    const maxOff = Math.max(19, D - 120);
+    return Number.isFinite(val) ? Math.max(19, Math.min(maxOff, Math.round(val))) : 19;
+  }
+  if (mode === "center") {
+    return Math.max(19, Math.min(Math.max(19, D - 140), Math.round(D * 0.48)));
+  }
+  // auto: deep floor-standing cabinets (depth >= 500mm) mount plate in the middle; shallow boxes stay near rear wall
+  if (D >= 500) {
+    return Math.max(19, Math.min(Math.max(19, D - 240), Math.round(D * 0.48)));
+  }
+  return 19;
+}
+
 export function checkDoorCollision(p) {
   const plateItems = p.items.filter((o) => o.face === 0 && real(o));
   const doorItems = p.items.filter((o) => o.face === 1 && real(o));
   const collisions = [];
   if (!plateItems.length || !doorItems.length) return collisions;
 
-  // Backplate surface is at z = -D/2 + 19 + 2; part base is +8 -> front z = -D/2 + 29 + depth
-  // Door inner surface when closed is at z = D/2 + 7 - 4 = D/2 + 3; door item protrudes inward by d_in
-  const availGap = p.depth - 26;
+  // Backplate surface is at z = -D/2 + plateOffset + 2; part base is +8 -> front z = -D/2 + plateOffset + 10 + depth
+  // Door inner surface when closed is at z = D/2 + 3; door item protrudes inward by d_in
+  const availGap = p.depth - (getPlateDepthOffset(p) + 7);
   const offX = (p.width - p.w) / 2;
   const offY = (p.height - p.h) / 2;
 
@@ -367,7 +386,7 @@ export function inspect(p) {
     const [w, h] = sizes(p, o.face);
     if (o.x < 0 || o.y < 0 || o.x + o.w > w + 0.001 || o.y + o.h > h + 0.001)
       issues.push(o.tag + " 超出板面");
-    if (real(o) && o.face === 0 && depth(o) + 26 > p.depth)
+    if (real(o) && o.face === 0 && depth(o) + getPlateDepthOffset(p) + 7 > p.depth)
       issues.push(o.tag + " 柜深不足");
     if (real(o))
       for (const b of p.items.slice(i + 1))
