@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>PanelMind · 原图导航</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#deebf6;background:#101926;font:14px "Microsoft YaHei",sans-serif;height:100dvh;display:grid;grid-template:58px 1fr/ min(300px,32vw) 1fr}
+header,nav{display:flex;align-items:center;gap:9px;padding:0 16px}header{grid-column:1/-1;border-bottom:1px solid #304055;gap:20px}strong{font:700 19px Arial;color:#55dec9}small{color:#f6c770}aside,main{display:flex;flex-direction:column;min-height:0;min-width:0}aside{border-right:1px solid #304055;padding:16px 10px 0;gap:12px}
+button,input{font:inherit;color:inherit;border-radius:5px;border:1px solid #38495f;background:#1c2a3e;padding:7px 10px;cursor:pointer}input{cursor:text;width:100%}button:hover,button.active{background:#17434b;color:#77f6db}button:disabled{opacity:.4}#list{overflow:auto}#list button{display:block;text-align:left;border:0;background:transparent;width:100%;padding:10px 6px;overflow-wrap:anywhere}#list button:hover,#list .active{background:#1a3945}b{font:13px monospace;color:#7dc9cc;margin-right:10px}#count,em{color:#9db2c8;font-size:12px;font-style:normal}em{display:block;margin:4px 0 0 33px}nav{min-height:55px;flex-wrap:wrap;padding:8px}#title{flex:1;min-width:125px}#view{background:#344357;overflow:auto;flex:1;padding:12px}#sheet{position:relative;box-shadow:0 4px 12px #08122055}img{display:block;width:100%}.jump{position:absolute;border:none;padding:0;background:#009eca20;outline:1px solid #009eca75;border-radius:0}.jump:hover{background:#00d3df66;outline:2px solid #007788}.off .jump{display:none}footer{padding:9px 14px;color:#9db2c8;font-size:12px}
+</style>
+<header><strong>PanelMind</strong><span id="file"></span><small>原图只读 · 接线未校核</small></header>
+<aside><input type="search" id="q" placeholder="搜索图名、位号或图中文字" aria-label="搜索图纸"><div id="count"></div><div id="list"></div></aside>
+<main><nav><button id="back">返回</button><button id="prev">‹ 上页</button><button id="next">下页 ›</button><span id="title"></span><button id="minus">−</button><button id="fit">适宽</button><button id="plus">＋</button><button class="active" id="toggle">跨页链接</button></nav>
+<div id="view"><div id="sheet"><img alt="原图" id="pic"></div></div><footer id="info"></footer></main>
+<script>
+const [file,pages]=__DRAWINGS__;
+const el=id=>document.getElementById(id), stack=[], norm=s=>s.toUpperCase().replace(/\s/g,'');
+let current=-1,zoom=100;
+el('file').textContent=file;
+const key=pages.map(p=>norm([p.title,...p.tags,p.text].join('|')));
+function list(){
+ const q=norm(el('q').value), box=el('list');box.replaceChildren();
+ pages.forEach((p,i)=>{
+  if(q&&!key[i].includes(q))return;
+  const row=document.createElement('button'), num=document.createElement('b');
+  num.textContent=String(i+1).padStart(2,'0');row.append(num,p.title||'图纸');
+  if(q){
+   const tags=p.tags.filter(t=>norm(t).includes(q));
+   const detail=document.createElement('em');detail.textContent=tags.length?tags.slice(0,3).join('  ')+(tags.length>3?' …':''):'图名或正文匹配';row.append(detail)
+  }
+  if(i===current)row.className='active';
+  row.onclick=()=>go(i);box.append(row)
+ });
+ el('count').textContent='匹配 '+box.childElementCount+' / '+pages.length+' 页 · '+(pages.some(p=>p.tags.length)?'含设备书签':'无设备列表，按文字查找');
+ box.querySelector('.active')?.scrollIntoView({block:'nearest'})
+}
+function go(i,save=true){
+ if(i===current||!pages[i])return;
+ if(save&&current>=0)stack.push(current);
+ current=i;
+ const p=pages[i],sheet=el('sheet'),pic=el('pic');
+ el('back').disabled=!stack.length;el('prev').disabled=!i;el('next').disabled=i===pages.length-1;
+ el('title').textContent='P'+(i+1)+'  '+p.title;
+ pic.src='data:image/png;base64,'+p.image;sheet.replaceChildren(pic);
+ for(const [to,x,y,w,h] of p.links){
+  const a=document.createElement('button');a.className='jump';a.title='跳至 P'+(to+1)+' '+pages[to].title;
+  Object.assign(a.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});
+  a.onclick=()=>go(to);sheet.append(a)
+ }
+ el('view').scrollTo(0,0);el('info').textContent=p.tags.length+' 条设备书签　·　'+p.links.length+' 个跨页链接　·　点击蓝色区域跳页，双击空白处放大或适宽。书签与跳转仅供查图。';
+ list()
+}
+function scale(z){zoom=Math.min(400,Math.max(100,z));el('sheet').style.width=zoom+'%';el('fit').textContent=zoom===100?'适宽':zoom+'%'}
+el('minus').onclick=()=>scale(zoom-25);el('plus').onclick=()=>scale(zoom+25);el('fit').onclick=()=>scale(100);
+el('pic').ondblclick=e=>{const x=e.offsetX/zoom,y=e.offsetY/zoom,v=el('view');scale(zoom===100?225:100);v.scrollTo(x*zoom-v.clientWidth/2,y*zoom-v.clientHeight/2)};
+el('q').oninput=list;el('toggle').onclick=()=>{el('toggle').classList.toggle('active');el('sheet').classList.toggle('off')};
+el('back').onclick=()=>go(stack.pop(),false);el('prev').onclick=()=>go(current-1);el('next').onclick=()=>go(current+1);go(0)
+</script></html>

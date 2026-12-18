@@ -304,7 +304,8 @@
         "下",
         24
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "SCH.RXM4AB2BD",
@@ -417,7 +418,8 @@
         "下",
         24
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "CHINT.NXJ-2Z-24DC",
@@ -539,7 +541,8 @@
         "下",
         42
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "PHOENIX.PLC-RSC-24DC-21-21",
@@ -596,6 +599,7 @@
         "下",
         42
       ]
-    ]
+    ],
+    "curated": true
   }
 ]

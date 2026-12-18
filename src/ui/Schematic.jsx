@@ -1,1040 +1,1443 @@
-import React, { useState, useRef } from "react";
-import { real } from "../engine/route";
-import { wireInfo } from "../core/engineering";
+import React, { useState, useRef, useMemo } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { buildSchematicModel, syncEquipotentialWireNo } from "../core/schematic_model";
+import { wiring } from "../core/engineering";
 import { downloadText } from "../outputs/export";
+import { openSchematicPdfPrint } from "../outputs/schematic_pdf";
+import { uid } from "../core/model";
+import {
+  SCH_W as W,
+  SCH_H as H,
+  SCH_MX as MX,
+  SCH_MY as MY,
+  SCH_PW as PW,
+  SCH_PH as PH,
+  A3EplanFrame,
+  EplanArrow,
+  WireLabel,
+  PotentialMarker,
+  JunctionDot,
+  PeGroundSymbol,
+  ContactSymbol,
+  ContactMirror,
+  BreakerSymbol,
+  ContactorContacts,
+  ThermalRelaySymbol,
+  DriveBoxSymbol,
+  CoilSymbol,
+  SwitchPowerSupplySymbol,
+} from "./schematic_symbols";
 
-const PAGES = [
-  { id: "motor", label: "01 主控电路图 (EPLAN)" },
-  { id: "power", label: "02 电源与配电" },
-  { id: "ctrl", label: "03 多路控制展开" },
-  { id: "plc", label: "04 PLC 硬件与 I/O" },
-  { id: "terminal", label: "05 端子排与短接片" },
-  { id: "layout", label: "06 布局接线实时图" },
-];
-
-const W = 1080;
-const H = 640;
-const MX = 38;
-const MY = 28;
-const PW = W - MX * 2;
-const PH = H - 82;
-
-function EplanFrame({ p, pageNo, pageTitle, svgRef, zoom = 1, children }) {
-  const cols = [1, 2, 3, 4, 5, 6, 7, 8];
-  const rows = ["A", "B", "C", "D", "E", "F"];
-  const colW = PW / cols.length;
-  const rowH = (PH - MY) / rows.length;
-  const today = new Date().toISOString().slice(0, 10);
-
-  return (
-    <svg
-      ref={svgRef}
-      viewBox={`0 0 ${W} ${H}`}
-      className="sch-svg"
-      style={{ width: `${Math.round(zoom * 100)}%`, minWidth: zoom > 1 ? `${Math.round(W * zoom)}px` : undefined }}
-    >
-      <rect x="0" y="0" width={W} height={H} fill="#ffffff" />
-      <rect x="8" y="8" width={W - 16} height={H - 16} fill="none" stroke="#0f172a" strokeWidth="1.5" />
-      <rect x={MX} y={MY} width={PW} height={PH - MY} fill="none" stroke="#0f172a" strokeWidth="1.1" />
-
-      {/* EPLAN 8-Column Path Grid */}
-      {cols.map((c, i) => {
-        const x = MX + i * colW;
-        return (
-          <g key={c}>
-            <line x1={x} y1="8" x2={x} y2={MY} stroke="#334155" strokeWidth="0.9" />
-            <line x1={x} y1={MY} x2={x} y2={PH} stroke="#cbd5e1" strokeWidth="0.45" strokeDasharray="3 4" />
-            <text x={x + colW / 2} y="22" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#1e293b">
-              {c}
-            </text>
-          </g>
-        );
-      })}
-
-      {/* EPLAN Row Markers A..F */}
-      {rows.map((r, i) => {
-        const y = MY + i * rowH;
-        return (
-          <g key={r}>
-            <line x1="8" y1={y} x2={MX} y2={y} stroke="#334155" strokeWidth="0.9" />
-            <line x1={MX} y1={y} x2={MX + PW} y2={y} stroke="#cbd5e1" strokeWidth="0.45" strokeDasharray="3 4" />
-            <text x="23" y={y + rowH / 2 + 3} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#1e293b">
-              {r}
-            </text>
-          </g>
-        );
-      })}
-
-      {children}
-
-      {/* Authentic EPLAN FN1_001_01 Multi-Column Title Block */}
-      <g transform={`translate(${MX}, ${PH + 2})`}>
-        <rect x="0" y="0" width={PW} height="44" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.1" />
-        <line x1="0" y1="22" x2={PW} y2="22" stroke="#64748b" strokeWidth="0.6" />
-        <line x1="230" y1="0" x2="230" y2="44" stroke="#0f172a" strokeWidth="0.9" />
-        <line x1="560" y1="0" x2="560" y2="44" stroke="#0f172a" strokeWidth="0.9" />
-        <line x1="770" y1="0" x2="770" y2="44" stroke="#0f172a" strokeWidth="0.9" />
-        <line x1="890" y1="0" x2="890" y2="44" stroke="#0f172a" strokeWidth="0.9" />
-
-        <text x="8" y="14" fontSize="7.5" fill="#64748b">工程项目 / PROJECT</text>
-        <text x="8" y="36" fontSize="11" fontWeight="bold" fill="#0f172a">{p.name}</text>
-
-        <text x="240" y="14" fontSize="7.5" fill="#64748b">图纸名称 / PAGE DESCRIPTION</text>
-        <text x="240" y="36" fontSize="10.5" fontWeight="bold" fill="#007d78">{pageTitle}</text>
-
-        <text x="570" y="14" fontSize="7.5" fill="#64748b">柜体参数：{(p.width || 800)}×{(p.height || 2000)}×{(p.depth || 600)} mm</text>
-        <text x="570" y="36" fontSize="9.5" fill="#0f172a">标准：GB/T 4728 / EPLAN P8</text>
-
-        <text x="780" y="14" fontSize="7.5" fill="#64748b">设计：PanelMind</text>
-        <text x="780" y="36" fontSize="9" fill="#0f172a">日期：{today}</text>
-
-        <text x="900" y="14" fontSize="7.5" fill="#64748b">高层代号：=A1+PCC</text>
-        <text x="900" y="36" fontSize="10.5" fontWeight="bold" fill="#0f172a">页 ={pageNo} / 6</text>
-      </g>
-    </svg>
-  );
-}
-
-// EPLAN Interruption Point Arrowhead
-function EplanArrow({ x, y, dir = "right", label, xref, color = "#0f172a" }) {
-  const s = dir === "left" ? -1 : 1;
-  return (
-    <g>
-      <polygon points={`${x},${y - 4} ${x + s * 8},${y} ${x},${y + 4}`} fill={color} />
-      <text x={x + s * 11} y={y + 3} textAnchor={dir === "left" ? "end" : "start"} fontSize="8" fontWeight="bold" fill={color}>
-        {label} {xref ? `/${xref}` : ""}
-      </text>
-    </g>
-  );
-}
-
-// EPLAN Inline Wire Number Callout
-function WireLabel({ x, y, text, color = "#0f172a" }) {
-  return (
-    <g>
-      <rect x={x - 11} y={y - 5.5} width="22" height="10" rx="1.5" fill="#ffffff" stroke={color} strokeWidth="0.6" />
-      <text x={x} y={y + 2} textAnchor="middle" fontSize="6.5" fontWeight="bold" fill={color}>
-        {text}
-      </text>
-    </g>
-  );
-}
-
-// EPLAN Cable Definition Symbol (diagonal line + circle + cable spec)
-function CableDef({ x1, x2, y, label, spec, color = "#0f172a" }) {
-  const cx = (x1 + x2) / 2;
-  return (
-    <g>
-      <line x1={x1 - 8} y1={y + 3} x2={x2 + 12} y2={y - 3} stroke={color} strokeWidth="1.2" />
-      <ellipse cx={cx} cy={y} rx="14" ry="4.5" fill="none" stroke={color} strokeWidth="1" />
-      <text x={x2 + 16} y={y - 2} fontSize="7.5" fontWeight="bold" fill="#0f172a">{label}</text>
-      <text x={x2 + 16} y={y + 8} fontSize="6.8" fill="#475569">{spec}</text>
-    </g>
-  );
-}
-
-// EPLAN Graphic Contact Mirror below Coil
-function ContactMirror({ x, y, entries }) {
-  return (
-    <g transform={`translate(${x - 32}, ${y})`}>
-      <rect x="0" y="0" width="68" height={entries.length * 14 + 4} fill="#f8fafc" stroke="#64748b" strokeWidth="0.7" />
-      {entries.map(([type, pins, loc], idx) => {
-        const ry = 10 + idx * 14;
-        return (
-          <g key={idx}>
-            {idx > 0 && <line x1="0" y1={ry - 8} x2="68" y2={ry - 8} stroke="#cbd5e1" strokeWidth="0.5" />}
-            {/* Miniature NO or NC icon */}
-            <line x1="5" y1={ry} x2="9" y2={ry} stroke="#0f172a" strokeWidth="1" />
-            {type === "NC" ? (
-              <>
-                <line x1="9" y1={ry - 3} x2="9" y2={ry + 1} stroke="#0f172a" strokeWidth="1" />
-                <line x1="8" y1={ry + 2} x2="14" y2={ry - 3} stroke="#0f172a" strokeWidth="1.1" />
-              </>
-            ) : (
-              <line x1="9" y1={ry + 3} x2="14" y2={ry - 2} stroke="#0f172a" strokeWidth="1.1" />
-            )}
-            <line x1="14" y1={ry} x2="18" y2={ry} stroke="#0f172a" strokeWidth="1" />
-            <text x="22" y={ry + 2.5} fontSize="6.6" fill="#0f172a">{pins}</text>
-            <text x="64" y={ry + 2.5} textAnchor="end" fontSize="6.6" fontWeight="bold" fill="#0369a1">{loc}</text>
-          </g>
-        );
-      })}
-    </g>
-  );
-}
-
-// GB/T 4728 Circuit Breaker (QF)
-function BreakerSymbol({ x, y, poles = 3, tag, model, selected, onClick }) {
-  const dx = 22;
-  const h = 44;
-  return (
-    <g style={{ cursor: "pointer" }} onClick={onClick}>
-      {selected && <rect x={x - 16} y={y - 6} width={poles * dx + 14} height={h + 12} fill="none" stroke="#00beac" strokeWidth="2" />}
-      {Array.from({ length: poles }, (_, i) => {
-        const px = x + i * dx;
-        return (
-          <g key={i}>
-            <line x1={px} y1={y} x2={px} y2={y + 11} stroke="#0f172a" strokeWidth="1.5" />
-            <line x1={px - 2.6} y1={y + 8.4} x2={px + 2.6} y2={y + 13.6} stroke="#0f172a" strokeWidth="1.2" />
-            <line x1={px + 2.6} y1={y + 8.4} x2={px - 2.6} y2={y + 13.6} stroke="#0f172a" strokeWidth="1.2" />
-            <line x1={px - 6} y1={y + 12} x2={px} y2={y + 30} stroke="#0f172a" strokeWidth="1.7" />
-            <line x1={px} y1={y + 30} x2={px} y2={y + h} stroke="#0f172a" strokeWidth="1.5" />
-            <text x={px + 4} y={y + 8} fontSize="7" fill="#64748b">{i * 2 + 1}</text>
-            <text x={px + 4} y={y + h - 2} fontSize="7" fill="#64748b">{i * 2 + 2}</text>
-          </g>
-        );
-      })}
-      <line x1={x - 10} y1={y + 21} x2={x + (poles - 1) * dx - 3} y2={y + 21} stroke="#0f172a" strokeWidth="1" strokeDasharray="3 2.5" />
-      <polyline points={`${x - 10},${y + 15} ${x - 14},${y + 15} ${x - 14},${y + 21} ${x - 10},${y + 21}`} fill="none" stroke="#0f172a" strokeWidth="1.1" />
-      <polyline points={`${x - 10},${y + 23} ${x - 14},${y + 26} ${x - 10},${y + 29}`} fill="none" stroke="#0f172a" strokeWidth="1.1" />
-      <text x={x - 17} y={y + 19} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#b91c1c">{tag}</text>
-      <text x={x - 17} y={y + 31} textAnchor="end" fontSize="7" fill="#475569">{(model || "").slice(0, 12)}</text>
-    </g>
-  );
-}
-
-// GB/T 4728 Contactor Main Contacts (KM)
-function ContactorContacts({ x, y, tag, model, xref, selected, onClick }) {
-  const dx = 22;
-  const h = 40;
-  return (
-    <g style={{ cursor: "pointer" }} onClick={onClick}>
-      {selected && <rect x={x - 14} y={y - 4} width={3 * dx + 12} height={h + 8} fill="none" stroke="#00beac" strokeWidth="2" />}
-      {[0, 1, 2].map((i) => {
-        const px = x + i * dx;
-        return (
-          <g key={i}>
-            <line x1={px} y1={y} x2={px} y2={y + 9} stroke="#0f172a" strokeWidth="1.5" />
-            <path d={`M ${px - 2.8} ${y + 11.5} A 2.8 2.8 0 0 1 ${px + 2.8} ${y + 11.5}`} fill="none" stroke="#0f172a" strokeWidth="1.3" />
-            <line x1={px - 6} y1={y + 12} x2={px} y2={y + 29} stroke="#0f172a" strokeWidth="1.7" />
-            <line x1={px} y1={y + 29} x2={px} y2={y + h} stroke="#0f172a" strokeWidth="1.5" />
-            <text x={px + 4} y={y + 8} fontSize="7" fill="#64748b">{i * 2 + 1}</text>
-            <text x={px + 4} y={y + h - 2} fontSize="7" fill="#64748b">{i * 2 + 2}</text>
-          </g>
-        );
-      })}
-      <line x1={x - 3} y1={y + 20} x2={x + 2 * dx - 3} y2={y + 20} stroke="#0f172a" strokeWidth="1" strokeDasharray="3 2.5" />
-      <text x={x - 10} y={y + 18} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#007d78">{tag}</text>
-      <text x={x - 10} y={y + 28} textAnchor="end" fontSize="7" fill="#475569">{(model || "").slice(0, 10)}</text>
-      {xref && <text x={x - 10} y={y + 38} textAnchor="end" fontSize="7" fill="#0369a1">{xref}</text>}
-    </g>
-  );
-}
-
-// GB/T 4728 Thermal Overload Relay (FR)
-function ThermalRelaySymbol({ x, y, tag, model, selected, onClick }) {
-  const dx = 22;
-  const h = 38;
-  return (
-    <g style={{ cursor: "pointer" }} onClick={onClick}>
-      {selected && <rect x={x - 14} y={y - 4} width={3 * dx + 12} height={h + 8} fill="none" stroke="#00beac" strokeWidth="2" />}
-      {[0, 1, 2].map((i) => {
-        const px = x + i * dx;
-        return (
-          <polyline
-            key={i}
-            points={`${px},${y} ${px},${y + 12} ${px - 6},${y + 12} ${px - 6},${y + 24} ${px},${y + 24} ${px},${y + h}`}
-            fill="none"
-            stroke="#0f172a"
-            strokeWidth="1.5"
-          />
-        );
-      })}
-      <text x={x - 10} y={y + 18} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#b45309">{tag}</text>
-      <text x={x - 10} y={y + 28} textAnchor="end" fontSize="7" fill="#475569">{(model || "").slice(0, 10)}</text>
-    </g>
-  );
-}
-
-function ContactSymbol({
-  x,
-  y1,
-  y2,
-  nc = false,
-  actuator = "",
-  tag,
-  pinsLabel,
-  subLabel,
-  tagSide = "right",
-  color = "#0f172a",
-  selected,
-  onClick,
+/**
+ * Pure renderer for any single sheet in `model.sheets` (used both live in UI and by A3 Vector PDF exporter).
+ */
+export function SheetSvg({
+  p,
+  model,
+  sheet,
+  selectedKey,
+  selectedLine,
+  pickItem,
+  pickLine,
+  onJumpSheet,
+  svgRef,
+  zoom = 1,
 }) {
-  const mid = (y1 + y2) / 2;
-  const tx = tagSide === "left" ? x - 12 : x + 12;
-  const anchor = tagSide === "left" ? "end" : "start";
-  return (
-    <g style={{ cursor: onClick ? "pointer" : "default" }} onClick={onClick}>
-      {selected && <rect x={x - 16} y={y1 - 2} width="32" height={y2 - y1 + 4} fill="none" stroke="#00beac" strokeWidth="1.8" />}
-      {nc ? (
-        <>
-          <line x1={x} y1={y1} x2={x + 6} y2={y1} stroke="#0f172a" strokeWidth="1.4" />
-          <line x1={x + 5} y1={y1 - 3} x2={x} y2={y2} stroke="#0f172a" strokeWidth="1.7" />
-        </>
-      ) : (
-        <line x1={x - 6} y1={y1 + 2} x2={x} y2={y2} stroke="#0f172a" strokeWidth="1.7" />
-      )}
-      {actuator === "push" && (
-        <>
-          <line x1={x - 12} y1={mid} x2={nc ? x + 2 : x - 3} y2={mid} stroke="#0f172a" strokeWidth="1" strokeDasharray="2.5 2" />
-          <polyline points={`${x - 15},${mid - 5} ${x - 12},${mid - 5} ${x - 12},${mid + 5} ${x - 15},${mid + 5}`} fill="none" stroke="#0f172a" strokeWidth="1.3" />
-        </>
-      )}
-      {actuator === "estop" && (
-        <>
-          <line x1={x - 11} y1={mid} x2={nc ? x + 2 : x - 3} y2={mid} stroke="#0f172a" strokeWidth="1" strokeDasharray="2.5 2" />
-          <path d={`M ${x - 11} ${mid - 6} A 6 6 0 0 0 ${x - 11} ${mid + 6} Z`} fill="#dc2626" stroke="#7f1d1d" strokeWidth="0.8" />
-        </>
-      )}
-      {actuator === "thermal" && (
-        <polyline points={`${x - 11},${mid - 4} ${x - 14},${mid - 4} ${x - 14},${mid + 4} ${x - 11},${mid + 4}`} fill="none" stroke="#b45309" strokeWidth="1.1" />
-      )}
-      {tag && <text x={tx} y={mid - 1} textAnchor={anchor} fontSize="8" fontWeight="bold" fill={color}>{tag}</text>}
-      {(pinsLabel || subLabel) && (
-        <text x={tx} y={mid + 9} textAnchor={anchor} fontSize="6.8" fill="#64748b">
-          {[pinsLabel, subLabel].filter(Boolean).join(" ")}
-        </text>
-      )}
-    </g>
-  );
-}
+  const noop = () => {};
+  const onPickItem = pickItem || noop;
+  const onPickLine = pickLine || noop;
+  const onJump = onJumpSheet || noop;
 
-function CoilSymbol({ x, y, tag, color = "#007d78", selected, onClick }) {
-  return (
-    <g style={{ cursor: onClick ? "pointer" : "default" }} onClick={onClick}>
-      {selected && <rect x={x - 18} y={y - 3} width="36" height="28" fill="none" stroke="#00beac" strokeWidth="2" />}
-      <rect x={x - 14} y={y} width="28" height="22" fill="#ffffff" stroke="#0f172a" strokeWidth="1.5" />
-      <text x={x - 16} y={y - 2} textAnchor="end" fontSize="6.8" fill="#64748b">A1</text>
-      <text x={x - 16} y={y + 28} textAnchor="end" fontSize="6.8" fill="#64748b">A2</text>
-      <text x={x + 18} y={y + 14} fontSize="9.5" fontWeight="bold" fill={color}>{tag}</text>
-    </g>
-  );
-}
-
-function TerminalCircle({ x, y, label }) {
-  return (
-    <g>
-      <circle cx={x} cy={y} r="3.8" fill="#ffffff" stroke="#0f172a" strokeWidth="1.3" />
-      <text x={x + 6} y={y + 3} fontSize="7.2" fontWeight="bold" fill="#334155">{label}</text>
-    </g>
-  );
-}
-
-function MotorSymbol({ x, y, tag, label }) {
-  return (
-    <g>
-      <circle cx={x} cy={y} r="19" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.6" />
-      <text x={x} y={y - 1} textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0f172a">M</text>
-      <text x={x} y={y + 11} textAnchor="middle" fontSize="7.8" fill="#334155">3~</text>
-      <text x={x + 24} y={y + 2} fontSize="9" fontWeight="bold" fill="#0f172a">{tag}</text>
-      <text x={x + 24} y={y + 12} fontSize="7.2" fill="#64748b">{label}</text>
-    </g>
-  );
-}
-
-function PowerSupplySymbol({ x, y, o, selected, onClick }) {
-  const w = 96;
-  const h = 68;
-  return (
-    <g style={{ cursor: "pointer" }} onClick={onClick}>
-      {selected && <rect x={x - 3} y={y - 3} width={w + 6} height={h + 6} fill="none" stroke="#00beac" strokeWidth="2" />}
-      <rect x={x} y={y} width={w} height={h} fill="#f8fafc" stroke="#0f172a" strokeWidth="1.5" />
-      <line x1={x} y1={y + h} x2={x + w} y2={y} stroke="#475569" strokeWidth="1.1" />
-      <text x={x + 10} y={y + 18} fontSize="11" fontWeight="bold" fill="#0f172a">~</text>
-      <line x1={x + w - 24} y1={y + h - 14} x2={x + w - 8} y2={y + h - 14} stroke="#1541b5" strokeWidth="1.5" />
-      <line x1={x + w - 24} y1={y + h - 10} x2={x + w - 8} y2={y + h - 10} stroke="#1541b5" strokeWidth="1.2" strokeDasharray="3 2" />
-      <text x={x - 8} y={y + 30} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#007d78">{o.tag}</text>
-      <text x={x - 8} y={y + 42} textAnchor="end" fontSize="7.5" fill="#475569">{o.model}</text>
-    </g>
-  );
-}
-
-export default function Schematic({ p, routes, selectedKey, selectedLine, pickItem, pickLine }) {
-  const [page, setPage] = useState("motor");
-  const [circuitMode, setCircuitMode] = useState("auto");
-  const [schZoom, setSchZoom] = useState(1);
-  const svgRef = useRef(null);
-
-  const realItems = p.items.filter(real);
-  const byKey = new Map(p.items.map((o) => [o.key, o]));
-
-  const breakers = realItems.filter((o) => o.cat === "断路器");
-  const psus = realItems.filter((o) => o.cat === "电源");
-  const contactors = realItems.filter((o) => o.cat === "接触器");
-  const thermals = realItems.filter((o) => o.cat === "热继电器");
-  const plcs = realItems.filter((o) => o.cat === "PLC");
-  const buttons = realItems.filter((o) => o.cat === "按钮指示");
-  const terminals = realItems.filter((o) => o.kind === "terminal" || o.cat === "端子" || o.cat === "汇流排");
-
-  const stopBtn = buttons.find((b) => /停|42|542/.test((b.model || "") + (b.name || "")));
-  const startBtns = buttons.filter((b) => /启|31/.test((b.model || "") + (b.name || "")));
-  const lamps = buttons.filter((b) => /灯|BVB|ND16/.test((b.model || "") + (b.name || "")));
-
-  const renderPage = () => {
-    if (page === "power") {
-      const mainQf = breakers[0];
-      const ctrlQf = breakers[1] || mainQf;
-      const psu = psus[0];
-      const busY = [64, 80, 96, 112, 128];
-      const busLbl = [
-        ["L1", "#d4a008"],
-        ["L2", "#009944"],
-        ["L3", "#d51e26"],
-        ["N", "#0284c7"],
-        ["PE", "#16a34a"],
-      ];
-      return (
-        <EplanFrame svgRef={svgRef} zoom={schZoom} p={p} pageNo="2" pageTitle="02 电源进线与直流 24V 分配图">
-          {busLbl.map(([lbl, col], i) => (
-            <g key={lbl}>
-              <line x1={MX + 22} y1={busY[i]} x2={MX + PW - 64} y2={busY[i]} stroke={col} strokeWidth="1.6" strokeDasharray={lbl === "PE" ? "6 4" : undefined} />
-              <EplanArrow x={MX + PW - 64} y={busY[i]} label={lbl} xref="1.1" color={col} />
-            </g>
-          ))}
-
-          {mainQf ? (
-            <g>
-              {[0, 1, 2].map((i) => (
-                <g key={i}>
-                  <circle cx={200 + i * 22} cy={busY[i]} r="2.5" fill={busLbl[i][1]} />
-                  <line x1={200 + i * 22} y1={busY[i]} x2={200 + i * 22} y2={170} stroke={busLbl[i][1]} strokeWidth="1.5" />
-                  <line x1={200 + i * 22} y1={214} x2={200 + i * 22} y2={265} stroke={busLbl[i][1]} strokeWidth="1.5" />
-                  <WireLabel x={200 + i * 22} y={240} text={`L${i + 1}1`} color={busLbl[i][1]} />
-                  <TerminalCircle x={200 + i * 22} y={265} label={`X0:${i + 1}`} />
-                </g>
-              ))}
-              <BreakerSymbol x={200} y={170} poles={Math.min(3, Math.max(1, Math.round(mainQf.w / 18)))} tag={mainQf.tag} model={mainQf.model} selected={selectedKey === mainQf.key} onClick={() => pickItem(mainQf.key)} />
-            </g>
-          ) : (
-            <text x={150} y={210} fontSize="11" fill="#64748b">请在工程中添加总断路器</text>
-          )}
-
-          {psu && (
-            <g>
-              <line x1={500} y1={busY[0]} x2={500} y2={170} stroke="#d51e26" strokeWidth="1.5" />
-              <circle cx={500} cy={busY[0]} r="2.5" fill="#d51e26" />
-              <line x1={522} y1={busY[3]} x2={522} y2={170} stroke="#0284c7" strokeWidth="1.5" />
-              <circle cx={522} cy={busY[3]} r="2.5" fill="#0284c7" />
-              {ctrlQf && (
-                <BreakerSymbol x={500} y={170} poles={2} tag={ctrlQf.tag} model={ctrlQf.model} selected={selectedKey === ctrlQf.key} onClick={() => pickItem(ctrlQf.key)} />
-              )}
-              <line x1={500} y1={214} x2={500} y2={260} stroke="#d51e26" strokeWidth="1.5" />
-              <line x1={522} y1={214} x2={522} y2={260} stroke="#0284c7" strokeWidth="1.5" />
-              <line x1={568} y1={busY[4]} x2={568} y2={260} stroke="#16a34a" strokeWidth="1.4" strokeDasharray="5 3" />
-              <WireLabel x={500} y={238} text="AC_L" color="#d51e26" />
-              <WireLabel x={522} y={238} text="N" color="#0284c7" />
-              <PowerSupplySymbol x={486} y={260} o={psu} selected={selectedKey === psu.key} onClick={() => pickItem(psu.key)} />
-
-              <line x1={510} y1={328} x2={510} y2={420} stroke="#1541b5" strokeWidth="1.7" />
-              <line x1={558} y1={328} x2={558} y2={450} stroke="#2563eb" strokeWidth="1.7" />
-              <line x1={510} y1={420} x2={MX + PW - 68} y2={420} stroke="#1541b5" strokeWidth="1.8" />
-              <line x1={558} y1={450} x2={MX + PW - 68} y2={450} stroke="#2563eb" strokeWidth="1.8" />
-              <EplanArrow x={MX + PW - 68} y={420} label="+24V" xref="3.1" color="#1541b5" />
-              <EplanArrow x={MX + PW - 68} y={450} label="0V" xref="3.1" color="#2563eb" />
-            </g>
-          )}
-        </EplanFrame>
-      );
-    }
-
-    // 01 EPLAN Main + Control Circuit
-    if (page === "motor") {
-      const busY = [60, 76, 92, 108];
-      const isReverse = circuitMode === "rev" || (circuitMode === "auto" && contactors.length >= 2);
-      const qf = breakers.find((b) => b.w >= 50) || breakers[0];
-      const km1 = contactors[0];
-      const km2 = isReverse ? contactors[1] || { key: "km2-demo", tag: "KM2", model: "反转接触器" } : null;
-      const fr = thermals[0];
-      const xt = terminals[0];
-      const sb1 = stopBtn || buttons[0];
-      const sb2 = startBtns[0] || buttons[1];
-      const sb3 = startBtns[1] || buttons[2];
-      const hl1 = lamps[0];
-      const phaseCols = ["#d4a008", "#009944", "#d51e26"];
-
-      return (
-        <EplanFrame
-          svgRef={svgRef}
-          zoom={schZoom}
-          p={p}
-          pageNo="1"
-          pageTitle={isReverse ? "01 三相异步电机正反转互锁原理图（EPLAN GB/T 4728）" : "01 三相异步电机起保停原理图（EPLAN GB/T 4728）"}
-        >
-          <text x={MX + 18} y={44} fontSize="9.5" fontWeight="bold" fill="#0f172a">主回路 / Main Circuit 3~380V 50Hz (BVR 2.5mm²)</text>
-          {[
-            ["L1", phaseCols[0]],
-            ["L2", phaseCols[1]],
-            ["L3", phaseCols[2]],
-            ["PE", "#16a34a"],
-          ].map(([lbl, col], i) => (
-            <g key={lbl}>
-              <line x1={MX + 20} y1={busY[i]} x2={492} y2={busY[i]} stroke={col} strokeWidth="1.8" strokeDasharray={lbl === "PE" ? "6 4" : undefined} />
-              <text x={MX + 6} y={busY[i] + 3} fontSize="9" fontWeight="bold" fill={col}>{lbl}</text>
-              <EplanArrow x={492} y={busY[i]} label={lbl} xref="2.1" color={col} />
-            </g>
-          ))}
-
-          {[0, 1, 2].map((i) => {
-            const px = 148 + i * 26;
-            const col = phaseCols[i];
-            const outCol = isReverse ? phaseCols[2 - i] : col;
-            return (
-              <g key={i}>
-                <circle cx={px} cy={busY[i]} r="2.6" fill={col} />
-                {/* EPLAN 45° corner tap from busbar */}
-                <polyline points={`${px - 4},${busY[i]} ${px},${busY[i] + 4} ${px},144`} fill="none" stroke={col} strokeWidth="1.6" />
-                <line x1={px} y1={188} x2={px} y2={224} stroke={col} strokeWidth="1.6" />
-                <WireLabel x={px} y={206} text={`L${i + 1}1`} color={col} />
-                <line x1={px} y1={264} x2={px} y2={306} stroke={col} strokeWidth="1.6" />
-                <line x1={px} y1={344} x2={px} y2={376} stroke={col} strokeWidth="1.6" />
-                <WireLabel x={px} y={360} text={["U1", "V1", "W1"][i]} color={col} />
-                <TerminalCircle x={px} y={376} label={`${xt?.tag || "X1"}:${i + 1}`} />
-                <line x1={px} y1={380} x2={px} y2={446} stroke={col} strokeWidth="1.6" />
-                {isReverse && (
-                  <>
-                    <circle cx={px} cy={204} r="2.2" fill={col} />
-                    <polyline points={`${px},204 ${px + 135},204 ${px + 135},224`} fill="none" stroke={col} strokeWidth="1.4" />
-                    <line x1={px + 135} y1={264} x2={px + 135} y2={288} stroke={outCol} strokeWidth="1.4" />
-                    <polyline points={`${px + 135},288 ${148 + (2 - i) * 26},288`} fill="none" stroke={outCol} strokeWidth="1.4" />
-                    <circle cx={148 + (2 - i) * 26} cy={288} r="2.2" fill={outCol} />
-                  </>
-                )}
-              </g>
-            );
-          })}
-          <BreakerSymbol x={148} y={144} poles={3} tag={qf?.tag || "QF1"} model={qf?.model || "3P 断路器"} selected={selectedKey === qf?.key} onClick={() => qf && pickItem(qf.key)} />
-          <ContactorContacts x={148} y={224} tag={km1?.tag || "KM1"} model={km1?.model || ""} xref={isReverse ? "/1.6" : "/1.6"} selected={selectedKey === km1?.key} onClick={() => km1 && pickItem(km1.key)} />
-          {isReverse && (
-            <ContactorContacts x={283} y={224} tag={km2.tag} model={km2.model || ""} xref="/1.7" selected={selectedKey === km2.key} onClick={() => km2.x != null && pickItem(km2.key)} />
-          )}
-          <ThermalRelaySymbol x={148} y={306} tag={fr?.tag || "FR1"} model={fr?.model || ""} selected={selectedKey === fr?.key} onClick={() => fr && pickItem(fr.key)} />
-
-          <CableDef x1={148} x2={200} y={412} label="-W1" spec="YJV 4×2.5mm²" />
-          <polyline points={`234,${busY[3]} 234,464 196,464`} fill="none" stroke="#16a34a" strokeWidth="1.4" strokeDasharray="5 3" />
-          <MotorSymbol x={174} y={464} tag="M1" label="三相异步电机 3~" />
-
-          <line x1={538} y1={MY + 10} x2={538} y2={PH - 10} stroke="#94a3b8" strokeWidth="1" strokeDasharray="6 4" />
-
-          {/* Right Zone: EPLAN Control Circuit + Contact Mirror */}
-          <text x={556} y={44} fontSize="9.5" fontWeight="bold" fill="#1541b5">控制回路 / Control AC220V / DC24V (BVR 1.0mm²)</text>
-          <line x1={556} y1={68} x2={1010} y2={68} stroke="#d51e26" strokeWidth="1.8" />
-          <text x={552} y={71} textAnchor="end" fontSize="9" fontWeight="bold" fill="#d51e26">L11</text>
-          <line x1={556} y1={454} x2={1010} y2={454} stroke="#0284c7" strokeWidth="1.8" />
-          <text x={552} y={457} textAnchor="end" fontSize="9" fontWeight="bold" fill="#0284c7">N/0V</text>
-
-          <line x1={648} y1={68} x2={648} y2={94} stroke="#d51e26" strokeWidth="1.4" />
-          <rect x={642} y={94} width="12" height="22" fill="#fff" stroke="#0f172a" strokeWidth="1.3" />
-          <line x1={648} y1={94} x2={648} y2={116} stroke="#0f172a" strokeWidth="1.1" />
-          <text x={660} y={108} fontSize="8" fontWeight="bold">FU1</text>
-          <WireLabel x={648} y={128} text="1" color="#d51e26" />
-
-          <line x1={648} y1={116} x2={648} y2={140} stroke="#d51e26" strokeWidth="1.4" />
-          <ContactSymbol
-            x={648}
-            y1={140}
-            y2={166}
-            nc
-            actuator="thermal"
-            tag={fr?.tag || "FR1"}
-            pinsLabel="95-96"
-            color="#b45309"
-            selected={selectedKey === fr?.key}
-            onClick={fr ? () => pickItem(fr.key) : undefined}
-          />
-          <WireLabel x={648} y={177} text="3" color="#d51e26" />
-
-          <line x1={648} y1={166} x2={648} y2={188} stroke="#d51e26" strokeWidth="1.4" />
-          <ContactSymbol
-            x={648}
-            y1={188}
-            y2={214}
-            nc
-            actuator={/急停|542/.test(sb1?.model || "") ? "estop" : "push"}
-            tag={sb1?.tag || "SB1"}
-            pinsLabel="11-12"
-            subLabel="停止"
-            selected={selectedKey === sb1?.key}
-            onClick={sb1 ? () => pickItem(sb1.key) : undefined}
-          />
-          <WireLabel x={648} y={226} text="5" color="#d51e26" />
-
-          <line x1={648} y1={214} x2={648} y2={244} stroke="#d51e26" strokeWidth="1.4" />
-          <ContactSymbol
-            x={648}
-            y1={244}
-            y2={272}
-            actuator="push"
-            tag={sb2?.tag || "SB2"}
-            pinsLabel="13-14"
-            subLabel={isReverse ? "正启" : "启动"}
-            tagSide="left"
-            selected={selectedKey === sb2?.key}
-            onClick={sb2 ? () => pickItem(sb2.key) : undefined}
-          />
-          <polyline points="648,236 714,236 714,244" fill="none" stroke="#d51e26" strokeWidth="1.2" />
-          <ContactSymbol
-            x={714}
-            y1={244}
-            y2={272}
-            tag={km1?.tag || "KM1"}
-            pinsLabel="13-14"
-            color="#007d78"
-            selected={selectedKey === km1?.key}
-            onClick={km1 ? () => pickItem(km1.key) : undefined}
-          />
-          <polyline points="714,272 714,286 648,286" fill="none" stroke="#d51e26" strokeWidth="1.2" />
-          <WireLabel x={648} y={298} text="7" color="#d51e26" />
-
-          <line x1={648} y1={272} x2={648} y2={314} stroke="#d51e26" strokeWidth="1.4" />
-          {isReverse ? (
-            <>
-              <ContactSymbol
-                x={648}
-                y1={314}
-                y2={340}
-                nc
-                tag={km2.tag}
-                pinsLabel="21-22"
-                subLabel="互锁"
-                color="#b91c1c"
-                selected={selectedKey === km2.key}
-                onClick={() => km2.x != null && pickItem(km2.key)}
-              />
-              <line x1={648} y1={340} x2={648} y2={372} stroke="#d51e26" strokeWidth="1.4" />
-            </>
-          ) : (
-            <line x1={648} y1={314} x2={648} y2={372} stroke="#d51e26" strokeWidth="1.4" />
-          )}
-
-          <CoilSymbol x={648} y={372} tag={km1?.tag || "KM1"} selected={selectedKey === km1?.key} onClick={km1 ? () => pickItem(km1.key) : undefined} />
-          <line x1={648} y1={394} x2={648} y2={454} stroke="#0284c7" strokeWidth="1.4" />
-          <ContactMirror
-            x={648}
-            y={464}
-            entries={[
-              ["NO", "1-2 / 3-4 / 5-6", "/1.2"],
-              ["NO", "13-14 (自锁)", "/1.6"],
-              ...(isReverse ? [["NC", "21-22 (互锁)", "/1.7"]] : []),
-            ]}
-          />
-
-          <polyline points="648,358 748,358 748,372" fill="none" stroke="#d51e26" strokeWidth="1.1" />
-          <g style={{ cursor: hl1 ? "pointer" : "default" }} onClick={() => hl1 && pickItem(hl1.key)}>
-            {selectedKey === hl1?.key && <circle cx={748} cy={383} r="14" fill="none" stroke="#00beac" strokeWidth="2" />}
-            <circle cx={748} cy={383} r="11" fill="#dcfce7" stroke="#16a34a" strokeWidth="1.4" />
-            <line x1={740} y1={375} x2={756} y2={391} stroke="#16a34a" strokeWidth="1.2" />
-            <line x1={756} y1={375} x2={740} y2={391} stroke="#16a34a" strokeWidth="1.2" />
-            <text x={763} y={386} fontSize="8" fontWeight="bold" fill="#16a34a">{hl1?.tag || "HL1"}</text>
-          </g>
-          <polyline points="748,394 748,454" fill="none" stroke="#0284c7" strokeWidth="1.1" />
-
-          {isReverse && (
-            <g>
-              <polyline points="648,230 854,230 854,244" fill="none" stroke="#d51e26" strokeWidth="1.4" />
-              <ContactSymbol
-                x={854}
-                y1={244}
-                y2={272}
-                actuator="push"
-                tag={sb3?.tag || "SB3"}
-                pinsLabel="13-14"
-                subLabel="反启"
-                tagSide="left"
-                selected={selectedKey === sb3?.key}
-                onClick={sb3 ? () => pickItem(sb3.key) : undefined}
-              />
-              <polyline points="854,236 914,236 914,244" fill="none" stroke="#d51e26" strokeWidth="1.2" />
-              <ContactSymbol x={914} y1={244} y2={272} tag={km2.tag} pinsLabel="13-14" color="#007d78" />
-              <polyline points="914,272 914,286 854,286" fill="none" stroke="#d51e26" strokeWidth="1.2" />
-              <line x1={854} y1={272} x2={854} y2={314} stroke="#d51e26" strokeWidth="1.4" />
-              <ContactSymbol
-                x={854}
-                y1={314}
-                y2={340}
-                nc
-                tag={km1?.tag || "KM1"}
-                pinsLabel="21-22"
-                subLabel="互锁"
-                color="#b91c1c"
-                selected={selectedKey === km1?.key}
-                onClick={km1 ? () => pickItem(km1.key) : undefined}
-              />
-              <line x1={854} y1={340} x2={854} y2={372} stroke="#d51e26" strokeWidth="1.4" />
-              <CoilSymbol x={854} y={372} tag={km2.tag} selected={selectedKey === km2.key} onClick={() => km2.x != null && pickItem(km2.key)} />
-              <line x1={854} y1={394} x2={854} y2={454} stroke="#0284c7" strokeWidth="1.4" />
-              <ContactMirror
-                x={854}
-                y={464}
-                entries={[
-                  ["NO", "1-2 / 3-4 / 5-6", "/1.3"],
-                  ["NO", "13-14 (自锁)", "/1.7"],
-                  ["NC", "21-22 (互锁)", "/1.6"],
-                ]}
-              />
-            </g>
-          )}
-        </EplanFrame>
-      );
-    }
-
-    // 03 Multi-Branch Control Logic Ladder
-    if (page === "ctrl") {
-      const branches = contactors.length ? contactors : [{ key: "demo-km", tag: "KM1", model: "控制线圈" }];
-      const stepX = Math.min(185, Math.floor((PW - 80) / branches.length));
-      return (
-        <EplanFrame svgRef={svgRef} zoom={schZoom} p={p} pageNo="3" pageTitle="03 多路控制回路展开图（+24V / 0V · EPLAN 触点镜像）">
-          <line x1={MX + 20} y1={68} x2={MX + PW - 68} y2={68} stroke="#1541b5" strokeWidth="1.8" />
-          <text x={MX + 8} y={62} fontSize="9.5" fontWeight="bold" fill="#1541b5">+24V</text>
-          <EplanArrow x={MX + PW - 68} y={68} label="+24V" xref="2.5" color="#1541b5" />
-          <line x1={MX + 20} y1={454} x2={MX + PW - 68} y2={454} stroke="#2563eb" strokeWidth="1.8" />
-          <text x={MX + 8} y={448} fontSize="9.5" fontWeight="bold" fill="#2563eb">0V</text>
-          <EplanArrow x={MX + PW - 68} y={454} label="0V" xref="2.5" color="#2563eb" />
-
-          {branches.map((km, idx) => {
-            const cx = MX + 98 + idx * stepX;
-            const fr = thermals[idx];
-            const sbStop = stopBtn || buttons[0];
-            const sbStart = startBtns[idx] || startBtns[0];
-            return (
-              <g key={km.key}>
-                <line x1={cx} y1={68} x2={cx} y2={110} stroke="#1541b5" strokeWidth="1.4" />
-                <ContactSymbol
-                  x={cx}
-                  y1={110}
-                  y2={136}
-                  nc
-                  actuator="estop"
-                  tag={sbStop?.tag || `SB${idx * 2 + 1}`}
-                  pinsLabel="11-12"
-                  subLabel="停止"
-                  selected={selectedKey === sbStop?.key}
-                  onClick={sbStop ? () => pickItem(sbStop.key) : undefined}
-                />
-                <line x1={cx} y1={136} x2={cx} y2={176} stroke="#1541b5" strokeWidth="1.4" />
-                <ContactSymbol
-                  x={cx}
-                  y1={176}
-                  y2={204}
-                  actuator="push"
-                  tag={sbStart?.tag || `SB${idx * 2 + 2}`}
-                  pinsLabel="13-14"
-                  subLabel="启动"
-                  tagSide="left"
-                  selected={selectedKey === sbStart?.key}
-                  onClick={sbStart ? () => pickItem(sbStart.key) : undefined}
-                />
-                <polyline points={`${cx},162 ${cx + 58},162 ${cx + 58},176`} fill="none" stroke="#1541b5" strokeWidth="1.2" />
-                <ContactSymbol x={cx + 58} y1={176} y2={204} tag={km.tag} pinsLabel="13-14" color="#007d78" />
-                <polyline points={`${cx + 58},204 ${cx + 58},220 ${cx},220`} fill="none" stroke="#1541b5" strokeWidth="1.2" />
-
-                <line x1={cx} y1={204} x2={cx} y2={264} stroke="#1541b5" strokeWidth="1.4" />
-                <ContactSymbol
-                  x={cx}
-                  y1={264}
-                  y2={290}
-                  nc
-                  actuator="thermal"
-                  tag={fr?.tag || `FR${idx + 1}`}
-                  pinsLabel="95-96"
-                  color="#b45309"
-                  selected={selectedKey === fr?.key}
-                  onClick={fr ? () => pickItem(fr.key) : undefined}
-                />
-                <line x1={cx} y1={290} x2={cx} y2={350} stroke="#1541b5" strokeWidth="1.4" />
-                <CoilSymbol
-                  x={cx}
-                  y={350}
-                  tag={km.tag}
-                  selected={selectedKey === km.key}
-                  onClick={km.x != null ? () => pickItem(km.key) : undefined}
-                />
-                <line x1={cx} y1={372} x2={cx} y2={454} stroke="#2563eb" strokeWidth="1.4" />
-
-                <ContactMirror
-                  x={cx}
-                  y={464}
-                  entries={[
-                    ["NO", "1-2 / 3-4 / 5-6", `/1.${idx + 1}`],
-                    ["NO", "13-14 (自锁)", `/3.${idx + 1}`],
-                  ]}
-                />
-              </g>
-            );
-          })}
-        </EplanFrame>
-      );
-    }
-
-    // 04 PLC Hardware & I/O Channels
-    if (page === "plc") {
-      const cpu = plcs[0];
-      return (
-        <EplanFrame svgRef={svgRef} zoom={schZoom} p={p} pageNo="4" pageTitle="04 PLC 硬件与 I/O 通道总览图（绑定实际连线）">
-          <line x1={MX + 20} y1={72} x2={MX + PW - 68} y2={72} stroke="#1541b5" strokeWidth="1.6" />
-          <EplanArrow x={MX + PW - 68} y={72} label="+24V" xref="2.6" color="#1541b5" />
-          <line x1={MX + 20} y1={485} x2={MX + PW - 68} y2={485} stroke="#2563eb" strokeWidth="1.6" />
-          <EplanArrow x={MX + PW - 68} y={485} label="0V" xref="2.6" color="#2563eb" />
-
-          {!cpu ? (
-            <text x={W / 2} y={280} textAnchor="middle" fontSize="13" fill="#64748b">
-              当前工程暂无 PLC 模块
-            </text>
-          ) : (
-            <g>
-              <g style={{ cursor: "pointer" }} onClick={() => pickItem(cpu.key)}>
-                <rect x={MX + 50} y={195} width={PW - 100} height={150} fill="#f8fafc" stroke={selectedKey === cpu.key ? "#00beac" : "#0f172a"} strokeWidth={selectedKey === cpu.key ? 2.4 : 1.8} />
-                <rect x={MX + 54} y={199} width={PW - 108} height={142} fill="none" stroke="#94a3b8" strokeWidth="0.7" />
-                <text x={MX + 70} y={266} fontSize="14" fontWeight="bold" fill="#007d78">{cpu.tag} · {cpu.model}</text>
-                <text x={MX + 70} y={286} fontSize="10" fill="#475569">{cpu.name}</text>
-              </g>
-
-              {Array.from({ length: 8 }, (_, i) => {
-                const px = MX + 115 + i * 102;
-                const pinName = `I0.${i}`;
-                const matchedRoute = routes.find((r) => {
-                  const a = byKey.get(r.l.a.key), b = byKey.get(r.l.b.key);
-                  return (a?.key === cpu.key && a.pins?.[r.l.a.i]?.[0]?.includes(pinName)) ||
-                         (b?.key === cpu.key && b.pins?.[r.l.b.i]?.[0]?.includes(pinName));
-                });
-                const otherObj = matchedRoute
-                  ? byKey.get(matchedRoute.l.a.key === cpu.key ? matchedRoute.l.b.key : matchedRoute.l.a.key)
-                  : null;
-                return (
-                  <g key={"di" + i} style={{ cursor: matchedRoute ? "pointer" : "default" }} onClick={() => matchedRoute && pickLine(matchedRoute.l)}>
-                    <line x1={px} y1={72} x2={px} y2={115} stroke="#1541b5" strokeWidth="1.2" />
-                    <ContactSymbol x={px} y1={115} y2={140} actuator="push" tag={otherObj?.tag} color="#007d78" />
-                    <line x1={px} y1={140} x2={px} y2={195} stroke={matchedRoute ? matchedRoute.color : "#1541b5"} strokeWidth={matchedRoute ? 1.8 : 1.2} />
-                    <TerminalCircle x={px} y={168} label={matchedRoute?.l?.wireNo || `X:${i + 1}`} />
-                    <text x={px} y={214} textAnchor="middle" fontSize="8.5" fontWeight="bold" fill="#0f172a">{pinName}</text>
-                  </g>
-                );
-              })}
-
-              {Array.from({ length: 8 }, (_, i) => {
-                const px = MX + 115 + i * 102;
-                const pinName = `Q0.${i}`;
-                const matchedRoute = routes.find((r) => {
-                  const a = byKey.get(r.l.a.key), b = byKey.get(r.l.b.key);
-                  return (a?.key === cpu.key && a.pins?.[r.l.a.i]?.[0]?.includes(pinName)) ||
-                         (b?.key === cpu.key && b.pins?.[r.l.b.i]?.[0]?.includes(pinName));
-                });
-                const otherObj = matchedRoute
-                  ? byKey.get(matchedRoute.l.a.key === cpu.key ? matchedRoute.l.b.key : matchedRoute.l.a.key)
-                  : null;
-                return (
-                  <g key={"do" + i} style={{ cursor: matchedRoute ? "pointer" : "default" }} onClick={() => matchedRoute && pickLine(matchedRoute.l)}>
-                    <text x={px} y={336} textAnchor="middle" fontSize="8.5" fontWeight="bold" fill="#0f172a">{pinName}</text>
-                    <line x1={px} y1={345} x2={px} y2={415} stroke={matchedRoute ? matchedRoute.color : "#1541b5"} strokeWidth={matchedRoute ? 1.8 : 1.2} />
-                    <TerminalCircle x={px} y={376} label={matchedRoute?.l?.wireNo || `X:${i + 11}`} />
-                    <rect x={px - 12} y={415} width="24" height="16" fill="#fff" stroke="#0f172a" strokeWidth="1.3" />
-                    <text x={px} y={426} textAnchor="middle" fontSize="7" fill="#0f172a">{otherObj?.tag || `KA${i + 1}`}</text>
-                    <line x1={px} y1={431} x2={px} y2={485} stroke="#2563eb" strokeWidth="1.2" />
-                  </g>
-                );
-              })}
-            </g>
-          )}
-        </EplanFrame>
-      );
-    }
-
-    // 06 Live Layout-Bound Netlist & Block Schematic
-    if (page === "layout") {
-      const devices = realItems.slice(0, 14);
-      const cols = Math.min(7, Math.max(1, Math.ceil(devices.length / 2)));
-      const boxW = Math.min(130, Math.floor((PW - 60) / cols) - 12);
-      const nodePos = new Map();
-      devices.forEach((d, idx) => {
-        const row = Math.floor(idx / cols);
-        const col = idx % cols;
-        const bx = MX + 30 + col * (boxW + 14);
-        const by = row === 0 ? 70 : 344;
-        nodePos.set(d.key, { bx, by, d });
-      });
-
-      return (
-        <EplanFrame svgRef={svgRef} zoom={schZoom} p={p} pageNo="6" pageTitle="06 柜内元器件与实际接线实时关联图（随布局联动更新）">
-          {!devices.length ? (
-            <text x={W / 2} y={280} textAnchor="middle" fontSize="13" fill="#64748b">
-              请在 2D/分屏视图中添加元器件并连线，本图页将实时映射更新
-            </text>
-          ) : (
-            <>
-              {devices.map((d) => {
-                const { bx, by } = nodePos.get(d.key);
-                const isSel = selectedKey === d.key;
-                const bh = 96;
-                return (
-                  <g key={d.key} style={{ cursor: "pointer" }} onClick={() => pickItem(d.key)}>
-                    <rect
-                      x={bx}
-                      y={by}
-                      width={boxW}
-                      height={bh}
-                      rx="3"
-                      fill={d.face === 1 ? "#eff6ff" : "#f8fafc"}
-                      stroke={isSel ? "#00beac" : "#0f172a"}
-                      strokeWidth={isSel ? 2.2 : 1.3}
-                    />
-                    <rect x={bx} y={by} width={boxW} height="18" rx="2" fill={d.face === 1 ? "#1d4ed8" : "#007d78"} />
-                    <text x={bx + 6} y={by + 12} fontSize="9" fontWeight="bold" fill="#fff">
-                      {d.tag} {d.face === 1 ? "[门]" : ""}
-                    </text>
-                    <text x={bx + 6} y={by + 33} fontSize="7.5" fill="#0f172a">
-                      {(d.model || d.name || "").slice(0, 15)}
-                    </text>
-                    <text x={bx + 6} y={by + 46} fontSize="7" fill="#64748b">
-                      {d.cat} · 端子 {d.pins?.length || 0}
-                    </text>
-                    <text x={bx + 6} y={by + 60} fontSize="6.8" fill="#475569">
-                      坐标 ({Math.round(d.x)}, {Math.round(d.y)})
-                    </text>
-                  </g>
-                );
-              })}
-
-              {routes.slice(0, 28).map((r, idx) => {
-                const pA = nodePos.get(r.l.a.key);
-                const pB = nodePos.get(r.l.b.key);
-                if (!pA || !pB) return null;
-                const startY = pA.by < 200 ? pA.by + 96 : pA.by;
-                const endY = pB.by < 200 ? pB.by + 96 : pB.by;
-                const x1 = pA.bx + 14 + ((idx * 13) % Math.max(20, boxW - 24));
-                const x2 = pB.bx + 14 + (((idx + 3) * 13) % Math.max(20, boxW - 24));
-                const midY = 192 + (idx % 12) * 11;
-                const isSel = selectedLine === r.l;
-                return (
-                  <g key={r.l.id || idx} style={{ cursor: "pointer" }} onClick={() => pickLine(r.l)}>
-                    <polyline
-                      points={`${x1},${startY} ${x1},${midY} ${x2},${midY} ${x2},${endY}`}
-                      fill="none"
-                      stroke={r.color}
-                      strokeWidth={isSel ? 2.6 : 1.3}
-                      strokeDasharray={r.crossDoor ? "4 2" : undefined}
-                    />
-                    <rect x={(x1 + x2) / 2 - 14} y={midY - 5.5} width="28" height="10" rx="2" fill="#fff" stroke={r.color} strokeWidth="0.7" />
-                    <text x={(x1 + x2) / 2} y={midY + 2.2} textAnchor="middle" fontSize="6.5" fontWeight="bold" fill="#0f172a">
-                      {r.l.wireNo || `W${101 + idx}`}
-                    </text>
-                  </g>
-                );
-              })}
-            </>
-          )}
-        </EplanFrame>
-      );
-    }
-
-    // 05 Terminal Strip Diagram
-    const rows = [];
-    for (const t of terminals) {
-      (t.pins || []).forEach(([pinName], idx) => {
-        const linked = routes.filter(
-          (r) => (r.l.a.key === t.key && r.l.a.i === idx) || (r.l.b.key === t.key && r.l.b.i === idx),
-        );
-        const r = linked[0];
-        const otherEnd = r ? (r.l.a.key === t.key && r.l.a.i === idx ? r.l.b : r.l.a) : null;
-        const otherObj = otherEnd ? byKey.get(otherEnd.key) : null;
-        const otherPin = otherObj?.pins?.[otherEnd.i]?.[0] || "";
-        const wireNo = r ? r.l.wireNo || "-" : "备用";
-        rows.push({
-          key: `${t.key}:${idx}`,
-          termObj: t,
-          tag: t.tag,
-          pinName,
-          wireNo,
-          from: otherObj ? `${otherObj.tag}/${otherPin}` : "-",
-          role: r ? wireInfo(r.l)[0] : "-",
-          color: r ? r.color : "#94a3b8",
-          extCable: r ? `EXT-${t.tag}-${pinName}` : "现场预留接线",
-          route: r,
-        });
-      });
-    }
-    return (
-      <div className="sch-body">
-        {rows.length ? (
-          <table className="term-table">
-            <thead>
-              <tr>
-                <th>端子排位号</th>
-                <th>内部来源 (器件/端子)</th>
-                <th>线号 / 回路用途</th>
-                <th>短接片</th>
-                <th>端子号</th>
-                <th>外部现场电缆去向</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => {
-                const prev = rows[i - 1];
-                const bridged =
-                  prev &&
-                  prev.tag === r.tag &&
-                  ["+24V", "0V", "PE", "N"].includes(r.wireNo) &&
-                  prev.wireNo === r.wireNo;
-                return (
-                  <tr
-                    key={r.key}
-                    className={selectedKey === r.termObj.key ? "active" : ""}
-                    onClick={() => (r.route ? pickLine(r.route.l) : pickItem(r.termObj.key))}
-                  >
-                    <td><b>{r.tag}</b></td>
-                    <td>{r.from}</td>
-                    <td style={{ color: r.color, fontWeight: 600 }}>{r.wireNo} · {r.role}</td>
-                    <td>{bridged ? <span className="bridge-tag">●═● 短接</span> : "-"}</td>
-                    <td><span className="term-dot">{r.pinName}</span></td>
-                    <td>{r.extCable}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : (
-          <p style={{ padding: 20 }}>当前工程暂无端子排。</p>
-        )}
-      </div>
-    );
+  const frameProps = {
+    p,
+    sheetNo: sheet.sheetNo,
+    totalPages: sheet.totalPages,
+    pageCode: sheet.pageCode,
+    pageTitle: sheet.title,
+    funcDesc: sheet.funcDesc,
+    svgRef,
+    zoom,
   };
 
-  return (
-    <div className="schematic-wrap">
-      <div className="sch-tabs">
-        {PAGES.map((t) => (
-          <button key={t.id} className={page === t.id ? "on" : ""} onClick={() => setPage(t.id)}>
-            {t.label}
-          </button>
-        ))}
-        <span />
-        {page === "motor" && (
-          <label className="gridchoice" style={{ paddingRight: 8 }}>
-            电路模式：
-            <select value={circuitMode} onChange={(e) => setCircuitMode(e.target.value)}>
-              <option value="auto">自动识别 (起保停/正反转)</option>
-              <option value="startstop">标准起保停主控图</option>
-              <option value="rev">标准正反转互锁主控图</option>
-            </select>
-          </label>
+  // 1. Index / Cover Sheet (=AA)
+  if (sheet.kind === "index") {
+    const comp = model.compliance;
+    return (
+      <A3EplanFrame {...frameProps}>
+        <text x={MX + 22} y={62} fontSize="15" fontWeight="bold" fill="#0f172a">
+          {p?.name || "控制柜工程"} · 电气原理图成套目录与合规门禁总览
+        </text>
+        <text x={MX + 22} y={82} fontSize="9.5" fill="#475569">
+          全部图纸由当前 2D 布局器件与连线自动合成（在图器件 {model.audit.totalDevices} 台 · 实配导线 {model.audit.totalLines} 条 · 原理图覆盖率 {model.audit.coveredLines}/{model.audit.totalLines}）
+        </text>
+
+        {/* G1-G5 Gate Pills */}
+        {comp.gates.map((g, gi) => {
+          const gx = MX + 22 + gi * 212;
+          return (
+            <g key={g.id} transform={`translate(${gx}, 98)`}>
+              <rect
+                x="0"
+                y="0"
+                width="202"
+                height="44"
+                rx="4"
+                fill={g.passed ? "#f0fdf4" : "#fef2f2"}
+                stroke={g.passed ? "#86efac" : "#fca5a5"}
+                strokeWidth="1.2"
+              />
+              <text x="10" y="18" fontSize="9.5" fontWeight="bold" fill={g.passed ? "#166534" : "#b91c1c"}>
+                {g.id} {g.name}
+              </text>
+              <text x="10" y="34" fontSize="8.5" fill={g.passed ? "#15803d" : "#991b1b"}>
+                {g.passed ? "✓ 合规通过" : `✕ ${g.detail}`}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Sheet Directory Table */}
+        <rect x={MX + 22} y={160} width={PW - 44} height="24" fill="#0f766e" />
+        <text x={MX + 34} y={176} fontSize="9.5" fontWeight="bold" fill="#fff">页号</text>
+        <text x={MX + 95} y={176} fontSize="9.5" fontWeight="bold" fill="#fff">EPLAN 页标识</text>
+        <text x={MX + 260} y={176} fontSize="9.5" fontWeight="bold" fill="#fff">图纸名称与内容描述</text>
+        <text x={MX + 860} y={176} fontSize="9.5" fontWeight="bold" fill="#fff">涵盖连线数</text>
+
+        {model.sheets.slice(0, 14).map((sh, idx) => {
+          const ry = 184 + idx * 28;
+          return (
+            <g key={sh.pageCode} style={{ cursor: "pointer" }} onClick={() => onJump(idx)}>
+              <rect
+                x={MX + 22}
+                y={ry}
+                width={PW - 44}
+                height="28"
+                fill={idx % 2 === 0 ? "#ffffff" : "#f8fafc"}
+                stroke="#cbd5e1"
+                strokeWidth="0.6"
+              />
+              <text x={MX + 36} y={ry + 18} fontSize="9.5" fontWeight="bold" fill="#0f172a">P{sh.sheetNo}</text>
+              <text x={MX + 95} y={ry + 18} fontSize="9.5" fontWeight="bold" fill="#0d9488">{sh.pageCode}</text>
+              <text x={MX + 260} y={ry + 18} fontSize="9.5" fill="#0f172a">{sh.title}</text>
+              <text x={MX + 875} y={ry + 18} fontSize="9.5" fill="#334155">{sh.wireIds.length} 条</text>
+            </g>
+          );
+        })}
+
+        {/* Calibration Notes */}
+        {comp.toBeCalibrated.length > 0 && (
+          <g transform={`translate(${MX + 22}, 596)`}>
+            <rect x="0" y="0" width={PW - 44} height={Math.min(126, 26 + comp.toBeCalibrated.length * 18)} rx="4" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1" />
+            <text x="12" y="18" fontSize="9.5" fontWeight="bold" fill="#1e40af">【整定】现场工艺参数待整定项（未提供实测值时以占位提示，不臆造数值）：</text>
+            {comp.toBeCalibrated.slice(0, 5).map((t, i) => (
+              <text key={i} x="14" y={36 + i * 17} fontSize="8.5" fill="#1e3a8a">• {t}</text>
+            ))}
+          </g>
         )}
-        {page !== "terminal" && (
+      </A3EplanFrame>
+    );
+  }
+
+  // 2. Power & Distribution (=DY) - Orthogonal bus-to-device wiring
+  if (sheet.kind === "power") {
+    const devs = sheet.data.devices || [];
+    const upperDevs = devs.filter((d) => ["断路器", "熔断器", "浪涌保护", "互感器"].includes(d.cat));
+    const lowerDevs = devs.filter((d) => !["断路器", "熔断器", "浪涌保护", "互感器"].includes(d.cat));
+    const topCols = Math.max(1, upperDevs.length);
+    const botCols = Math.max(1, lowerDevs.length);
+    const topSlotW = Math.min(200, (PW - 100) / topCols);
+    const botSlotW = Math.min(210, (PW - 100) / botCols);
+
+    const busColors = [
+      ["L1", 62, "#e5b80b"],
+      ["L2", 78, "#009944"],
+      ["L3", 94, "#d51e26"],
+      ["N", 110, "#0284c7"],
+      ["PE", 126, "#008545"],
+    ];
+    const dcBus = [
+      ["+24V", 535, "#1541b5"],
+      ["0V", 555, "#265ec3"],
+    ];
+    const mainSheet = model.sheets.find((s) => s.kind === "main");
+    const ctrlSheet = model.sheets.find((s) => s.kind === "control");
+    const plcSheet = model.sheets.find((s) => s.kind === "plc");
+
+    // Compute exact device anchor boxes for orthogonal wire routing
+    const posMap = new Map();
+    upperDevs.slice(0, 6).forEach((d, idx) => {
+      const bx = MX + 56 + idx * (topSlotW + 14);
+      const by = 200;
+      const sx = ["断路器", "熔断器"].includes(d.cat) ? bx + topSlotW / 2 - 26 : bx + 20;
+      posMap.set(d.key, {
+        dev: d,
+        bx,
+        by,
+        w: topSlotW - 14,
+        h: 50,
+        sx,
+        inY: by,
+        outY: by + 50,
+      });
+    });
+    lowerDevs.slice(0, 6).forEach((d, idx) => {
+      const bx = MX + 56 + idx * (botSlotW + 14);
+      const by = 365;
+      posMap.set(d.key, {
+        dev: d,
+        bx,
+        by,
+        w: botSlotW - 14,
+        h: 92,
+        sx: bx + 26,
+        inY: by,
+        outY: by + 92,
+      });
+    });
+
+    return (
+      <A3EplanFrame {...frameProps}>
+        {busColors.map(([lbl, y, col]) => (
+          <g key={lbl}>
+            <line
+              x1={MX + 46}
+              y1={y}
+              x2={MX + PW - 96}
+              y2={y}
+              stroke={col}
+              strokeWidth="2.3"
+              strokeDasharray={lbl === "PE" ? "8 3.5" : undefined}
+            />
+            <text x={MX + 38} y={y + 3.5} textAnchor="end" fontSize="10" fontWeight="bold" fill={col}>{lbl}</text>
+            {mainSheet && (
+              <EplanArrow
+                x={MX + PW - 96}
+                y={y}
+                label={lbl}
+                xref={mainSheet.pageCode}
+                color={col}
+                onClick={() => onJump(model.sheets.indexOf(mainSheet))}
+              />
+            )}
+          </g>
+        ))}
+
+        {/* Bottom DC24V & 0V Busbars */}
+        {dcBus.map(([lbl, y, col]) => (
+          <g key={lbl}>
+            <line x1={MX + 46} y1={y} x2={MX + PW - 110} y2={y} stroke={col} strokeWidth="2.1" />
+            <text x={MX + 38} y={y + 3.5} textAnchor="end" fontSize="9.5" fontWeight="bold" fill={col}>{lbl}</text>
+            {(ctrlSheet || plcSheet) && (
+              <EplanArrow
+                x={MX + PW - 110}
+                y={y}
+                label={lbl}
+                xref={(ctrlSheet || plcSheet).pageCode}
+                color={col}
+                onClick={() => onJump(model.sheets.indexOf(ctrlSheet || plcSheet))}
+              />
+            )}
+          </g>
+        ))}
+
+        {/* Orthogonal bus feeds & real device-to-device connections */}
+        {[...posMap.values()].map((box, bIdx) => {
+          const d = box.dev;
+          const isBreaker = ["断路器", "熔断器"].includes(d.cat);
+          const isPsu = d.cat === "电源";
+          if (isBreaker) {
+            return [0, 1, 2].map((pi) => {
+              const px = box.sx + pi * 26;
+              const by = busColors[pi][1];
+              const col = busColors[pi][2];
+              return (
+                <g key={`${d.key}-feed-${pi}`}>
+                  <JunctionDot x={px} y={by} color={col} />
+                  <line x1={px} y1={by} x2={px} y2={box.inY} stroke={col} strokeWidth="1.5" />
+                </g>
+              );
+            });
+          }
+          if (isPsu) {
+            const pX1 = box.bx + 28;
+            const pX2 = box.bx + 54;
+            const dX1 = box.bx + box.w - 46;
+            const dX2 = box.bx + box.w - 22;
+            return (
+              <g key={`${d.key}-dc`}>
+                <line x1={pX1} y1={busColors[0][1]} x2={pX1} y2={box.inY} stroke="#d51e26" strokeWidth="1.3" strokeDasharray="3 2" />
+                <JunctionDot x={pX1} y={busColors[0][1]} color="#d51e26" />
+                <line x1={pX2} y1={busColors[3][1]} x2={pX2} y2={box.inY} stroke="#0284c7" strokeWidth="1.3" strokeDasharray="3 2" />
+                <JunctionDot x={pX2} y={busColors[3][1]} color="#0284c7" />
+                <line x1={dX1} y1={box.outY} x2={dX1} y2={dcBus[0][1]} stroke="#1541b5" strokeWidth="1.8" />
+                <JunctionDot x={dX1} y={dcBus[0][1]} color="#1541b5" />
+                <WireLabel x={dX1 - 2} y={(box.outY + dcBus[0][1]) / 2 - 4} text="+24V" color="#1541b5" />
+                <line x1={dX2} y1={box.outY} x2={dX2} y2={dcBus[1][1]} stroke="#265ec3" strokeWidth="1.8" />
+                <JunctionDot x={dX2} y={dcBus[1][1]} color="#265ec3" />
+                <WireLabel x={dX2 + 12} y={(box.outY + dcBus[1][1]) / 2 + 8} text="0V" color="#265ec3" />
+              </g>
+            );
+          }
+          return null;
+        })}
+
+        {/* Real orthogonal device-to-device lines on =DY */}
+        {(sheet.data.conns || []).slice(0, 14).map((c, ci) => {
+          const pA = posMap.get(c.fromKey);
+          const pB = posMap.get(c.toKey);
+          if (!pA || !pB || pA === pB) return null;
+          const x1 = pA.bx + 26 + ((ci % 3) * 18);
+          const y1 = pA.outY;
+          const x2 = pB.bx + 26 + ((ci % 3) * 18);
+          const y2 = pB.inY > pA.outY ? pB.inY : pB.outY;
+          const midY = pB.inY > pA.outY ? 286 + (ci % 4) * 12 : 480 + (ci % 4) * 10;
+          const isSel = selectedLine === c.line;
+          return (
+            <g key={c.id} style={{ cursor: "pointer" }} onClick={() => onPickLine(c.line)}>
+              <polyline
+                points={`${x1},${y1} ${x1},${midY} ${x2},${midY} ${x2},${y2}`}
+                fill="none"
+                stroke={isSel ? "#00beac" : c.color}
+                strokeWidth={isSel ? 2.4 : 1.5}
+              />
+              <WireLabel x={(x1 + x2) / 2} y={midY} text={`${c.wireNo} (${c.gauge})`} color={c.color} />
+            </g>
+          );
+        })}
+
+        {/* Upper & Lower Device Symbols */}
+        {[...posMap.values()].map((box) => {
+          const d = box.dev;
+          const isSel = selectedKey === d.key;
+          const devConns = (sheet.data.conns || []).filter((c) => c.fromKey === d.key || c.toKey === d.key);
+          return (
+            <g key={d.key} style={{ cursor: "pointer" }} onClick={() => onPickItem(d.key)}>
+              {["断路器", "熔断器"].includes(d.cat) ? (
+                <BreakerSymbol x={box.sx} y={box.by} poles={3} tag={d.tag} model={d.model} selected={isSel} />
+              ) : d.cat === "电源" ? (
+                <SwitchPowerSupplySymbol x={box.bx} y={box.by} w={box.w} h={92} tag={d.tag} model={d.model} selected={isSel} />
+              ) : (
+                <g>
+                  <rect
+                    x={box.bx}
+                    y={box.by}
+                    width={box.w}
+                    height={92}
+                    rx="3"
+                    fill="#f8fafc"
+                    stroke={isSel ? "#00beac" : "#0f172a"}
+                    strokeWidth={isSel ? 2.2 : 1.4}
+                  />
+                  <rect x={box.bx} y={box.by} width={box.w} height="20" fill="#0f766e" />
+                  <text x={box.bx + 7} y={box.by + 13.5} fontSize="8.8" fontWeight="bold" fill="#fff">{d.fullTag}</text>
+                  <text x={box.bx + 7} y={box.by + 36} fontSize="7.6" fontWeight="bold" fill="#0f172a">{(d.model || d.name).slice(0, 18)}</text>
+                  {devConns.slice(0, 4).map((c, ci) => (
+                    <text key={c.id} x={box.bx + 7} y={box.by + 52 + ci * 10} fontSize="6.8" fill={c.color}>
+                      {c.wireNo}: {c.fromTag}/{c.fromPin}→{c.toTag}/{c.toPin}
+                    </text>
+                  ))}
+                </g>
+              )}
+            </g>
+          );
+        })}
+
+        {/* Door PE Earthing Strap Symbol */}
+        {p?.accessories?.doorGround !== false && (
+          <g transform={`translate(${MX + 60}, 605)`}>
+            <line x1="0" y1="-480" x2="0" y2="0" stroke="#008545" strokeWidth="1.5" strokeDasharray="6 3" />
+            <JunctionDot x={0} y={-479} color="#008545" />
+            <PeGroundSymbol x={0} y={10} label="PE_DOOR (柜门默认保护跨接地线 ≥2.5mm²)" />
+          </g>
+        )}
+
+        {/* Compact connection table at bottom */}
+        {(sheet.data.conns || []).length > 0 && (
+          <g transform={`translate(${MX + 46}, 648)`}>
+            <text x="0" y="-6" fontSize="9" fontWeight="bold" fill="#0f172a">实配配电连接明细 ({sheet.data.conns.length} 条)：</text>
+            {sheet.data.conns.slice(0, 8).map((c, ci) => {
+              const cx = (ci % 2) * 510;
+              const cy = Math.floor(ci / 2) * 16;
+              return (
+                <g key={c.id} style={{ cursor: "pointer" }} onClick={() => onPickLine(c.line)}>
+                  <circle cx={cx + 5} cy={cy + 6} r="3.5" fill={c.color} />
+                  <text x={cx + 14} y={cy + 9.5} fontSize="8" fill="#0f172a">
+                    <tspan fontWeight="bold">{c.wireNo}</tspan> ({c.gauge}) : {c.fromTag}/{c.fromPin} → {c.toTag}/{c.toPin}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+      </A3EplanFrame>
+    );
+  }
+
+  // 3. Real Main Motor/Drive Feeders (=DJ) - ZERO fabricated wires!
+  if (sheet.kind === "main") {
+    const feeders = sheet.data.feeders || [];
+    return (
+      <A3EplanFrame {...frameProps}>
+        {[["L1", 62, "#e5b80b"], ["L2", 78, "#009944"], ["L3", 94, "#d51e26"], ["PE", 110, "#008545"]].map(([lbl, y, col]) => (
+          <g key={lbl}>
+            <line x1={MX + 42} y1={y} x2={MX + PW - 40} y2={y} stroke={col} strokeWidth="2.1" strokeDasharray={lbl === "PE" ? "8 3.5" : undefined} />
+            <text x={MX + 34} y={y + 3.5} textAnchor="end" fontSize="9.5" fontWeight="bold" fill={col}>{lbl}</text>
+          </g>
+        ))}
+
+        {feeders.map((f, fIdx) => {
+          const baseX = MX + 160 + fIdx * 340;
+          const isVfd = f.drv.cat === "变频器";
+          const isSs = f.drv.cat === "软启动器";
+          const ctrlRef = model.deviceRefs?.get(f.drv.key)?.controlSheets?.[0] || "";
+          const ctrlIdx = model.sheets.findIndex((s) => s.pageCode === ctrlRef);
+
+          return (
+            <g key={f.drv.key}>
+              {/* Breaker (only if physically wired to this drive) */}
+              {f.qf && (
+                <BreakerSymbol
+                  x={baseX}
+                  y={150}
+                  poles={3}
+                  tag={f.qf.tag}
+                  model={f.qf.model}
+                  pinInLabels={f.phases.map((ph) => ph.qfInPin || "1")}
+                  pinOutLabels={f.phases.map((ph) => ph.qfOutPin || "2")}
+                  selected={selectedKey === f.qf.key}
+                  onClick={() => onPickItem(f.qf.key)}
+                />
+              )}
+
+              {/* Contactor / VFD / SoftStarter */}
+              {isVfd || isSs ? (
+                <DriveBoxSymbol
+                  x={baseX}
+                  y={260}
+                  tag={f.drv.tag}
+                  model={f.drv.model}
+                  kind={isVfd ? "vfd" : "softstarter"}
+                  selected={selectedKey === f.drv.key}
+                  onClick={() => onPickItem(f.drv.key)}
+                />
+              ) : (
+                <ContactorContacts
+                  x={baseX}
+                  y={270}
+                  tag={f.drv.raw?.auxModule ? `${f.drv.tag}+${f.drv.raw.auxModule}` : f.drv.tag}
+                  model={f.drv.model}
+                  pinInLabels={f.phases.map((ph) => ph.inPin)}
+                  pinOutLabels={f.phases.map((ph) => ph.outPin)}
+                  selected={selectedKey === f.drv.key}
+                  onClick={() => onPickItem(f.drv.key)}
+                />
+              )}
+
+              {/* Thermal Relay (only if physically wired) */}
+              {f.fr && (
+                <ThermalRelaySymbol
+                  x={baseX}
+                  y={390}
+                  tag={f.fr.tag}
+                  model={f.fr.model}
+                  selected={selectedKey === f.fr.key}
+                  onClick={() => onPickItem(f.fr.key)}
+                />
+              )}
+
+              {/* Real Phase Wires ONLY */}
+              {f.phases.map((ph, pi) => {
+                const lx = baseX + pi * 26;
+                const busY = [62, 78, 94][pi];
+                const drvTop = isVfd || isSs ? 260 : 270;
+                const drvBot = isVfd || isSs ? 352 : 316;
+                const termY = f.fr ? 505 : 465;
+
+                return (
+                  <g key={pi}>
+                    {ph.qfSupplyWire && (
+                      <g style={{ cursor: "pointer" }} onClick={() => onPickLine(ph.qfSupplyWire.line)}>
+                        <JunctionDot x={lx} y={busY} color={ph.qfSupplyWire.color} />
+                        <line x1={lx} y1={busY} x2={lx} y2={150} stroke={ph.qfSupplyWire.color} strokeWidth="1.7" />
+                        <WireLabel x={lx} y={128} text={ph.qfSupplyWire.wireNo} color={ph.qfSupplyWire.color} />
+                      </g>
+                    )}
+
+                    {ph.upWire ? (
+                      <g style={{ cursor: "pointer" }} onClick={() => onPickLine(ph.upWire.line)}>
+                        <line
+                          x1={lx}
+                          y1={f.qf ? 200 : busY}
+                          x2={lx}
+                          y2={drvTop}
+                          stroke={ph.upWire.color}
+                          strokeWidth="1.7"
+                        />
+                        <WireLabel x={lx} y={232} text={ph.upWire.wireNo} color={ph.upWire.color} />
+                      </g>
+                    ) : (
+                      <text x={lx} y={drvTop - 8} textAnchor="middle" fontSize="6.5" fill="#94a3b8">未接</text>
+                    )}
+
+                    {ph.midWire && f.fr && (
+                      <g style={{ cursor: "pointer" }} onClick={() => onPickLine(ph.midWire.line)}>
+                        <line x1={lx} y1={drvBot} x2={lx} y2={390} stroke={ph.midWire.color} strokeWidth="1.7" />
+                        <WireLabel x={lx} y={370} text={ph.midWire.wireNo} color={ph.midWire.color} />
+                      </g>
+                    )}
+
+                    {ph.downWire && (
+                      <g style={{ cursor: "pointer" }} onClick={() => onPickLine(ph.downWire.line)}>
+                        <line
+                          x1={lx}
+                          y1={f.fr ? 432 : drvBot}
+                          x2={lx}
+                          y2={termY}
+                          stroke={ph.downWire.color}
+                          strokeWidth="1.7"
+                        />
+                        <WireLabel x={lx} y={(f.fr ? 432 : drvBot) + 26} text={ph.downWire.wireNo} color={ph.downWire.color} />
+                        <circle cx={lx} cy={termY} r="4" fill="#fff" stroke="#0f172a" strokeWidth="1.4" />
+                        <text x={lx} y={termY + 15} textAnchor="middle" fontSize="7" fontWeight="bold" fill="#0f172a">
+                          {ph.xt ? `${ph.xt.tag}:${ph.xtPin}` : ph.phaseLabel}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+
+              <PeGroundSymbol x={baseX + 86} y={505} label="PE" />
+              {ctrlRef && (
+                <EplanArrow
+                  x={baseX + 52}
+                  y={558}
+                  dir="right"
+                  label={`线圈 ${f.drv.tag}`}
+                  xref={ctrlRef}
+                  color="#0d9488"
+                  onClick={() => ctrlIdx >= 0 && onJump(ctrlIdx)}
+                />
+              )}
+            </g>
+          );
+        })}
+      </A3EplanFrame>
+    );
+  }
+
+  // 4. Real Secondary Control Ladder (=KZ) - Traced directly from 2D layout & wiring
+  if (sheet.kind === "control") {
+    const rungs = sheet.data.rungs || [];
+    return (
+      <A3EplanFrame {...frameProps}>
+        <line x1={MX + 48} y1={72} x2={MX + PW - 48} y2={72} stroke="#d51e26" strokeWidth="2.1" />
+        <text x={MX + 40} y={76} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#d51e26">L / +24V</text>
+        <line x1={MX + 48} y1={612} x2={MX + PW - 48} y2={612} stroke="#0284c7" strokeWidth="2.1" />
+        <text x={MX + 40} y={616} textAnchor="end" fontSize="9.5" fontWeight="bold" fill="#0284c7">N / 0V</text>
+
+        {rungs.map((r, rIdx) => {
+          const rx = MX + 125 + rIdx * 205;
+          const topBranches = r.a1Tree || [];
+          const hasParallel = topBranches.length > 1;
+          const coilY = 485;
+
+          const renderVerticalChain = (branchNode, bx, startY, endY) => {
+            // Flatten up to 3 upstream hops in a branch for clean ladder stacking
+            const chain = [];
+            let cur = branchNode;
+            let guard = 0;
+            while (cur && guard < 4) {
+              chain.unshift(cur);
+              cur = cur.upstream?.[0] || null;
+              guard++;
+            }
+            const stepH = Math.min(82, Math.floor((endY - startY) / Math.max(1, chain.length)));
+            return (
+              <g key={`${bx}-${branchNode.dev.key}-${branchNode.exitPin}`}>
+                {chain.map((node, ni) => {
+                  const cy = startY + ni * stepH;
+                  const nextY = ni === chain.length - 1 ? endY : startY + (ni + 1) * stepH;
+                  const wColor = node.wireAfter?.color || "#d51e26";
+                  return (
+                    <g key={`${node.dev.key}-${ni}`}>
+                      <ContactSymbol
+                        x={bx}
+                        y={cy}
+                        kind={node.kind}
+                        tag={node.dev.tag}
+                        pins={node.enterPin ? `${node.enterPin}-${node.exitPin}` : node.exitPin}
+                        selected={selectedKey === node.dev.key}
+                        onClick={() => onPickItem(node.dev.key)}
+                      />
+                      <line
+                        x1={bx}
+                        y1={cy + 40}
+                        x2={bx}
+                        y2={nextY}
+                        stroke={wColor}
+                        strokeWidth="1.5"
+                      />
+                      {node.wireAfter && (
+                        <g style={{ cursor: "pointer" }} onClick={() => onPickLine(node.wireAfter.line)}>
+                          <WireLabel x={bx} y={(cy + 40 + nextY) / 2} text={node.wireAfter.wireNo} color={wColor} />
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          };
+
+          return (
+            <g key={r.coil.key}>
+              {topBranches.length === 0 ? (
+                /* Real coil has no upstream wire connected yet -> mark explicitly, do NOT fake wire */
+                <text x={rx} y={coilY - 18} textAnchor="middle" fontSize="8" fill="#94a3b8">
+                  {r.a1Pin} 悬空待接
+                </text>
+              ) : hasParallel ? (
+                <>
+                  {topBranches.slice(0, 2).map((br, bi) => {
+                    const bx = bi === 0 ? rx : rx + 82;
+                    return (
+                      <g key={bi}>
+                        <JunctionDot x={bx} y={72} color="#d51e26" />
+                        <line x1={bx} y1={72} x2={bx} y2={110} stroke="#d51e26" strokeWidth="1.5" />
+                        {renderVerticalChain(br, bx, 110, coilY - 30)}
+                        {bi === 1 && (
+                          <>
+                            <line x1={bx} y1={coilY - 30} x2={rx} y2={coilY - 30} stroke="#d51e26" strokeWidth="1.5" />
+                            <JunctionDot x={rx} y={coilY - 30} color="#d51e26" />
+                          </>
+                        )}
+                      </g>
+                    );
+                  })}
+                  <line x1={rx} y1={coilY - 30} x2={rx} y2={coilY} stroke="#d51e26" strokeWidth="1.5" />
+                </>
+              ) : (
+                <>
+                  <JunctionDot x={rx} y={72} color="#d51e26" />
+                  <line x1={rx} y1={72} x2={rx} y2={110} stroke="#d51e26" strokeWidth="1.5" />
+                  {renderVerticalChain(topBranches[0], rx, 110, coilY)}
+                </>
+              )}
+
+              <CoilSymbol
+                x={rx}
+                y={coilY}
+                tag={r.coil.tag}
+                a1Pin={r.a1Pin}
+                a2Pin={r.a2Pin}
+                cat={r.coil.cat}
+                selected={selectedKey === r.coil.key}
+                onClick={() => onPickItem(r.coil.key)}
+              />
+
+              {r.a2Return ? (
+                <g style={{ cursor: "pointer" }} onClick={() => onPickLine(r.a2Return.wire.line)}>
+                  <line x1={rx} y1={coilY + 24} x2={rx} y2={612} stroke={r.a2Return.wire.color} strokeWidth="1.6" />
+                  <WireLabel x={rx} y={562} text={r.a2Return.wire.wireNo} color={r.a2Return.wire.color} />
+                  <JunctionDot x={rx} y={612} color={r.a2Return.wire.color} />
+                </g>
+              ) : (
+                <text x={rx} y={coilY + 42} textAnchor="middle" fontSize="8" fill="#dc2626">
+                  {r.a2Pin} 悬空
+                </text>
+              )}
+
+              <ContactMirror x={rx} y={626} entries={r.mirrorEntries || [["CO", "线圈", sheet.pageCode]]} />
+            </g>
+          );
+        })}
+      </A3EplanFrame>
+    );
+  }
+
+  // 5. PLC I/O Sheet (=PLC)
+  if (sheet.kind === "plc") {
+    const mod = sheet.data.mod;
+    const chs = mod.channels || [];
+    const topCh = chs.slice(0, Math.ceil(chs.length / 2));
+    const botCh = chs.slice(Math.ceil(chs.length / 2));
+    const span = PW - 160;
+
+    return (
+      <A3EplanFrame {...frameProps}>
+        <g style={{ cursor: "pointer" }} onClick={() => onPickItem(mod.device.key)}>
+          <rect
+            x={MX + 55}
+            y={270}
+            width={PW - 110}
+            height={160}
+            rx="5"
+            fill="#f8fafc"
+            stroke={selectedKey === mod.device.key ? "#00beac" : "#0f172a"}
+            strokeWidth={selectedKey === mod.device.key ? 2.4 : 1.7}
+          />
+          <rect x={MX + 55} y={270} width={PW - 110} height="26" fill="#0d9488" />
+          <text x={MX + 74} y={288} fontSize="11.5" fontWeight="bold" fill="#fff">
+            {mod.device.fullTag} · {mod.device.model}
+          </text>
+          <text x={MX + 74} y={356} fontSize="12" fontWeight="bold" fill="#0f172a">
+            {mod.device.name}（共 {chs.length} 个实测接线端子 · 公共端 1M/2M/1L/2L 同组统一极性）
+          </text>
+        </g>
+
+        {topCh.map((ch, idx) => {
+          const px = MX + 80 + (topCh.length === 1 ? span / 2 : (idx * span) / (topCh.length - 1));
+          const w0 = ch.wires[0];
+          const isCommon = /^(1M|2M|1L|2L|3L|1L\+|2L\+|M|L\+)$/i.test(ch.name);
+          const other = w0 ? (w0.fromKey === mod.device.key ? `${w0.toTag}/${w0.toPin}` : `${w0.fromTag}/${w0.fromPin}`) : "备用";
+          return (
+            <g key={ch.pinId} style={{ cursor: w0 ? "pointer" : "default" }} onClick={() => w0 && onPickLine(w0.line)}>
+              <line x1={px} y1={96} x2={px} y2={270} stroke={w0 ? w0.color : "#cbd5e1"} strokeWidth={w0 ? 1.8 : 1} strokeDasharray={w0 ? undefined : "3 3"} />
+              {w0 && <WireLabel x={px} y={182} text={w0.wireNo} color={w0.color} />}
+              <text x={px} y={84} textAnchor="middle" fontSize="7.5" fontWeight="bold" fill={w0 ? "#0f172a" : "#94a3b8"}>
+                {other}{ch.wires.length > 1 ? `(+${ch.wires.length - 1})` : ""}
+              </text>
+              <circle cx={px} cy={270} r="3.6" fill={isCommon ? "#fef3c7" : "#fff"} stroke={isCommon ? "#d97706" : "#0f172a"} strokeWidth="1.3" />
+              <text x={px} y={310} textAnchor="middle" fontSize="8.5" fontWeight="bold" fill={isCommon ? "#b45309" : "#0f172a"}>{ch.name}</text>
+            </g>
+          );
+        })}
+
+        {botCh.map((ch, idx) => {
+          const px = MX + 80 + (botCh.length === 1 ? span / 2 : (idx * span) / (botCh.length - 1));
+          const w0 = ch.wires[0];
+          const isCommon = /^(1M|2M|1L|2L|3L|1L\+|2L\+|M|L\+)$/i.test(ch.name);
+          const other = w0 ? (w0.fromKey === mod.device.key ? `${w0.toTag}/${w0.toPin}` : `${w0.fromTag}/${w0.fromPin}`) : "备用";
+          return (
+            <g key={ch.pinId} style={{ cursor: w0 ? "pointer" : "default" }} onClick={() => w0 && onPickLine(w0.line)}>
+              <text x={px} y={415} textAnchor="middle" fontSize="8.5" fontWeight="bold" fill={isCommon ? "#b45309" : "#0f172a"}>{ch.name}</text>
+              <circle cx={px} cy={430} r="3.6" fill={isCommon ? "#fef3c7" : "#fff"} stroke={isCommon ? "#d97706" : "#0f172a"} strokeWidth="1.3" />
+              <line x1={px} y1={430} x2={px} y2={605} stroke={w0 ? w0.color : "#cbd5e1"} strokeWidth={w0 ? 1.8 : 1} strokeDasharray={w0 ? undefined : "3 3"} />
+              {w0 && <WireLabel x={px} y={518} text={w0.wireNo} color={w0.color} />}
+              <text x={px} y={622} textAnchor="middle" fontSize="7.5" fontWeight="bold" fill={w0 ? "#0f172a" : "#94a3b8"}>
+                {other}{ch.wires.length > 1 ? `(+${ch.wires.length - 1})` : ""}
+              </text>
+            </g>
+          );
+        })}
+      </A3EplanFrame>
+    );
+  }
+
+  // 6. Graphic Terminal Strip Diagram (=XT)
+  if (sheet.kind === "terminal") {
+    const { strip, rows } = sheet.data;
+    const tb = strip.device;
+    const xDev = MX + 120;
+    const xTerm = MX + 540;
+    const xExt = MX + 860;
+
+    return (
+      <A3EplanFrame {...frameProps}>
+        <text x={MX + 34} y={58} fontSize="12" fontWeight="bold" fill="#0d9488">
+          {tb.fullTag} · {tb.model}（矢量端子排接线图）
+        </text>
+        <text x={xDev} y={84} fontSize="9.5" fontWeight="bold" fill="#475569">柜内来源器件 / 端子</text>
+        <text x={xTerm + 18} y={84} textAnchor="middle" fontSize="9.5" fontWeight="bold" fill="#0f172a">端子排位</text>
+        <text x={xExt} y={84} fontSize="9.5" fontWeight="bold" fill="#475569">外部现场去向 / 电缆号</text>
+
+        {rows.map((r, ri) => {
+          const ry = 104 + ri * 32;
+          const w0 = r.wires[0];
+          const wCol = w0?.color || "#94a3b8";
+          const allOther = r.wires.map((w) =>
+            w.fromKey === tb.key ? `${w.toTag}/${w.toPin}` : `${w.fromTag}/${w.fromPin}`,
+          );
+          return (
+            <g key={r.pinId} style={{ cursor: w0 ? "pointer" : "default" }} onClick={() => (w0 ? onPickLine(w0.line) : onPickItem(tb.key))}>
+              {/* Internal wires */}
+              {w0 ? (
+                <>
+                  <line x1={xDev + 150} y1={ry + 12} x2={xTerm} y2={ry + 12} stroke={wCol} strokeWidth="1.7" />
+                  <WireLabel x={(xDev + 150 + xTerm) / 2} y={ry + 12} text={`${w0.wireNo} (${w0.gauge})`} color={wCol} />
+                  <text x={xDev + 142} y={ry + 15} textAnchor="end" fontSize="8.8" fontWeight="bold" fill="#0f172a">
+                    {allOther.join(", ")}
+                  </text>
+                </>
+              ) : (
+                <text x={xDev + 142} y={ry + 15} textAnchor="end" fontSize="8.2" fill="#94a3b8">备用空位</text>
+              )}
+
+              {/* Terminal block symbol */}
+              <rect x={xTerm} y={ry} width="44" height="24" fill="#ffffff" stroke="#0f172a" strokeWidth="1.4" />
+              <circle cx={xTerm + 7} cy={ry + 12} r="2.2" fill="#0f172a" />
+              <circle cx={xTerm + 37} cy={ry + 12} r="2.2" fill="#0f172a" />
+              <text x={xTerm + 22} y={ry + 15} textAnchor="middle" fontSize="8.8" fontWeight="bold" fill="#0f172a">{r.pinName}</text>
+
+              {/* Jumper bar if bridged with previous */}
+              {r.bridgedWithPrev && ri > 0 && (
+                <g>
+                  <line x1={xTerm + 22} y1={ry - 20} x2={xTerm + 22} y2={ry + 12} stroke="#0d9488" strokeWidth="2.2" />
+                  <circle cx={xTerm + 22} cy={ry + 12} r="3" fill="#0d9488" />
+                </g>
+              )}
+
+              {/* External side */}
+              <line x1={xTerm + 44} y1={ry + 12} x2={xExt - 12} y2={ry + 12} stroke={w0 ? "#334155" : "#cbd5e1"} strokeWidth="1.2" strokeDasharray={r.extCable ? undefined : "4 3"} />
+              <text x={xExt} y={ry + 15} fontSize="8.8" fill={r.extCable ? "#0369a1" : "#94a3b8"}>
+                {r.extCable || (w0 ? "<待核定:现场电缆>" : "-")}
+              </text>
+            </g>
+          );
+        })}
+      </A3EplanFrame>
+    );
+  }
+
+  // 6B. Dedicated Ethernet / RS485 Communication Topology Sheet (=NET)
+  if (sheet.kind === "network") {
+    const devs = sheet.data.devices || [];
+    const netConns = sheet.data.conns || [];
+    const cols = Math.max(1, Math.min(4, devs.length));
+    const cardW = 210;
+    const cardH = 92;
+    const nodePos = new Map();
+    devs.forEach((d, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const bx = MX + 46 + col * 270;
+      const by = 104 + row * 320;
+      nodePos.set(d.key, { bx, by, d });
+    });
+
+    return (
+      <A3EplanFrame {...frameProps}>
+        <text x={MX + 36} y={58} fontSize="12" fontWeight="bold" fill="#059669">
+          以太网 PROFINET / 工业 RS485 通讯连接图（含设备 IP 地址与网口端口）
+        </text>
+        {devs.map((d) => {
+          const { bx, by } = nodePos.get(d.key);
+          const isSel = selectedKey === d.key;
+          const ip = d.raw?.elecParams?.ip || "DHCP / <待设IP>";
+          const proto = d.raw?.elecParams?.commMode || (d.cat === "PLC" ? "PROFINET" : "Ethernet/485");
+          return (
+            <g key={d.key} style={{ cursor: "pointer" }} onClick={() => onPickItem(d.key)}>
+              <rect
+                x={bx}
+                y={by}
+                width={cardW}
+                height={cardH}
+                rx="4"
+                fill="#f0fdf4"
+                stroke={isSel ? "#00beac" : "#059669"}
+                strokeWidth={isSel ? 2.4 : 1.5}
+              />
+              <rect x={bx} y={by} width={cardW} height="22" rx="2" fill="#059669" />
+              <text x={bx + 8} y={by + 14.5} fontSize="9.2" fontWeight="bold" fill="#ffffff">
+                {d.fullTag} · {d.cat}
+              </text>
+              <text x={bx + 8} y={by + 39} fontSize="8.2" fontWeight="bold" fill="#0f172a">
+                {(d.model || d.name).slice(0, 22)}
+              </text>
+              <text x={bx + 8} y={by + 56} fontSize="8" fill="#0369a1" fontWeight="bold">
+                IP: {ip}
+              </text>
+              <text x={bx + 8} y={by + 74} fontSize="7.6" fill="#475569">
+                协议: {proto}
+              </text>
+            </g>
+          );
+        })}
+
+        {netConns.map((c, idx) => {
+          const pA = nodePos.get(c.fromKey);
+          const pB = nodePos.get(c.toKey);
+          if (!pA || !pB) return null;
+          const x1 = pA.bx + cardW / 2;
+          const y1 = pA.by < 260 ? pA.by + cardH : pA.by;
+          const x2 = pB.bx + cardW / 2;
+          const y2 = pB.by < 260 ? pB.by + cardH : pB.by;
+          const midY = 230 + (idx % 6) * 26;
+          const col = c.role === "comm" ? "#7c3aed" : "#10b981";
+          return (
+            <g key={c.id} style={{ cursor: "pointer" }} onClick={() => onPickLine(c.line)}>
+              <polyline
+                points={`${x1},${y1} ${x1},${midY} ${x2},${midY} ${x2},${y2}`}
+                fill="none"
+                stroke={col}
+                strokeWidth="2.1"
+              />
+              <WireLabel
+                x={(x1 + x2) / 2}
+                y={midY}
+                text={`${c.wireNo} (${c.gauge}): ${c.fromPin} ↔ ${c.toPin}`}
+                color={col}
+              />
+            </g>
+          );
+        })}
+      </A3EplanFrame>
+    );
+  }
+
+  // 7. Signal / Residual Connections (=WL) - Ensures 100% of wires appear on vector sheets
+  const conns = sheet.data.conns || [];
+  return (
+    <A3EplanFrame {...frameProps}>
+      <text x={MX + 34} y={58} fontSize="11.5" fontWeight="bold" fill="#0d9488">
+        柜内点对点补充互联原理图（保障 100% 导线入图）
+      </text>
+      {conns.map((c, idx) => {
+        const y = 96 + idx * 52;
+        const x1 = MX + 250;
+        const x2 = MX + PW - 250;
+        const isSel = selectedLine === c.line;
+        return (
+          <g key={c.id} style={{ cursor: "pointer" }} onClick={() => onPickLine(c.line)}>
+            <rect x={MX + 34} y={y - 16} width="216" height="32" rx="3" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.2" />
+            <text x={MX + 44} y={y + 4} fontSize="9.2" fontWeight="bold" fill="#0f172a">
+              {c.fromFullTag} / {c.fromPin}
+            </text>
+
+            <line x1={x1} y1={y} x2={x2} y2={y} stroke={c.color} strokeWidth={isSel ? 3 : 1.9} />
+            <WireLabel x={(x1 + x2) / 2} y={y} text={`${c.wireNo} · ${c.roleLabel} · ${c.gauge}`} color={c.color} />
+            {c.potentialDef && <PotentialMarker x={x1 + 26} y={y - 14} name={c.potentialDef.name} color={c.potentialDef.color} />}
+
+            <rect x={x2} y={y - 16} width="216" height="32" rx="3" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.2" />
+            <text x={x2 + 10} y={y + 4} fontSize="9.2" fontWeight="bold" fill="#0f172a">
+              {c.toFullTag} / {c.toPin}
+            </text>
+          </g>
+        );
+      })}
+    </A3EplanFrame>
+  );
+}
+
+/**
+ * Render the entire generated EPLAN drawing book to an array of `{ pageCode, title, svgMarkup }`.
+ * Used both inside Schematic UI and from the top Export Center.
+ */
+export function renderSchematicBookSvgs(p, routes = []) {
+  const model = buildSchematicModel(p, routes);
+  const svgPages = model.sheets.map((sheet) => ({
+    pageCode: sheet.pageCode,
+    title: sheet.title,
+    svgMarkup: renderToStaticMarkup(<SheetSvg p={p} model={model} sheet={sheet} zoom={1} />),
+  }));
+  return { model, svgPages };
+}
+
+export default function Schematic({
+  p,
+  routes = [],
+  selectedKey,
+  selectedLine,
+  pickItem,
+  pickLine,
+  onLocateIn2D,
+  onAddLine,
+  onUpdateLine,
+  onSyncWireNo,
+  onDeleteLine,
+  onUpdatePotentials,
+}) {
+  const [viewMode, setViewMode] = useState("sheets"); // "sheets" | "netlist"
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [schZoom, setSchZoom] = useState(1);
+  const [netQuery, setNetQuery] = useState("");
+  const [potOpen, setPotOpen] = useState(false);
+  const [newPot, setNewPot] = useState({ name: "24V_EXT", label: "外部传感器电源", color: "#0284c7", gauge: "1.0 mm²" });
+  const svgRef = useRef(null);
+
+  const model = useMemo(() => buildSchematicModel(p, routes), [p, routes]);
+  const locCode = model.locationCode || "EC00";
+  const safeSheetIdx = Math.min(activeSheetIdx, Math.max(0, model.sheets.length - 1));
+  const activeSheet = model.sheets[safeSheetIdx] || model.sheets[0];
+
+  const [addAKey, setAddAKey] = useState("");
+  const [addAIdx, setAddAIdx] = useState(0);
+  const [addBKey, setAddBKey] = useState("");
+  const [addBIdx, setAddBIdx] = useState(0);
+  const [addRole, setAddRole] = useState("control");
+  const [addGauge, setAddGauge] = useState("1.0 mm²");
+
+  const wiredDevices = model.devices.filter((d) => d.ports.length > 0);
+  const devA = model.byKey.get(addAKey) || wiredDevices[0] || null;
+  const devB = model.byKey.get(addBKey) || wiredDevices[Math.min(1, wiredDevices.length - 1)] || null;
+
+  const handleQuickAddWire = () => {
+    if (!devA || !devB || !onAddLine) return;
+    const ia = Math.min(addAIdx, Math.max(0, devA.ports.length - 1));
+    const ib = Math.min(addBIdx, Math.max(0, devB.ports.length - 1));
+    if (devA.key === devB.key && ia === ib) return;
+    onAddLine({
+      id: uid(),
+      a: { key: devA.key, i: ia },
+      b: { key: devB.key, i: ib },
+      role: addRole,
+      color: wiring[addRole]?.[2] || "#1d4ed8",
+      gauge: addGauge,
+    });
+  };
+
+  const handleExportPdf = () => {
+    const { svgPages } = renderSchematicBookSvgs(p, routes);
+    openSchematicPdfPrint(p, svgPages, {
+      allGatesPassed: model.compliance.allGatesPassed,
+      errorCount: model.compliance.errorCount,
+    });
+  };
+
+  const nq = netQuery.trim().toLowerCase();
+  const filteredConns = model.connections.filter(
+    (c) =>
+      !nq ||
+      [c.wireNo, c.netName, c.fromTag, c.fromPin, c.toTag, c.toPin, c.roleLabel, c.gauge]
+        .join(" ")
+        .toLowerCase()
+        .includes(nq),
+  );
+  const comp = model.compliance;
+
+  return (
+    <div className="schematic-wrap" style={{ flex: 1, minHeight: 0 }}>
+      <div className="sch-tabs">
+        <button className={viewMode === "sheets" ? "on" : ""} onClick={() => setViewMode("sheets")}>
+          📐 自动合成原理图册 ({model.sheets.length} 页)
+        </button>
+        <button className={viewMode === "netlist" ? "on" : ""} onClick={() => setViewMode("netlist")}>
+          🔍 接线校核与门禁 ({comp.errorCount ? `${comp.errorCount} 告警` : "门禁通过"})
+        </button>
+        <button className={potOpen ? "on" : ""} onClick={() => setPotOpen((v) => !v)}>
+          ⚡ 电位点定义 ({model.potentials.length})
+        </button>
+        <span />
+        {selectedKey && onLocateIn2D && (
+          <button className="opt-apply" onClick={() => onLocateIn2D(selectedKey)}>
+            定位所选器件到 2D/3D ↗
+          </button>
+        )}
+        {viewMode === "sheets" && (
           <div className="tool-group" style={{ paddingRight: 8 }}>
-            <button onClick={() => setSchZoom((z) => Math.max(0.7, +(z - 0.15).toFixed(2)))}>-</button>
+            <button onClick={() => setSchZoom((z) => Math.max(0.65, +(z - 0.15).toFixed(2)))}>-</button>
             <button onClick={() => setSchZoom(1)}>{Math.round(schZoom * 100)}%</button>
             <button onClick={() => setSchZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}>+</button>
             <button
-              className="opt-apply"
               onClick={() => {
-                if (!svgRef.current) return;
+                if (!svgRef.current || !activeSheet) return;
                 const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + svgRef.current.outerHTML;
-                downloadText(`${p.name}_原理图_P${page}.svg`, xml, "image/svg+xml;charset=utf-8");
+                downloadText(`${p.name}_${activeSheet.pageCode.replace(/[=/+]/g, "_")}.svg`, xml, "image/svg+xml;charset=utf-8");
               }}
             >
-              导出 SVG
+              导出当前页 SVG
+            </button>
+            <button className="save" onClick={handleExportPdf}>
+              导出整套原理图 PDF (A3 矢量)
             </button>
           </div>
         )}
       </div>
-      <div className="sch-body">{renderPage()}</div>
+      {potOpen && (
+        <div className="sch-pot-bar">
+          <div className="sch-pot-list">
+            <strong>当前可用电位点：</strong>
+            {model.potentials.map((pt) => (
+              <span key={pt.id || pt.name} className="sch-pot-chip" style={{ borderColor: pt.color }}>
+                <i style={{ background: pt.color }} />
+                <b>{pt.name}</b>
+                <small>{pt.label}</small>
+                {!pt.builtin && onUpdatePotentials && (
+                  <button
+                    title="移除自定义电位"
+                    onClick={() =>
+                      onUpdatePotentials((p.potentials || []).filter((x) => x.name !== pt.name))
+                    }
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          {onUpdatePotentials && (
+            <div className="sch-pot-add">
+              <input
+                value={newPot.name}
+                placeholder="电位名称 (如 DC24+)"
+                onChange={(e) => setNewPot({ ...newPot, name: e.target.value })}
+              />
+              <input
+                value={newPot.label}
+                placeholder="电压/用途说明"
+                onChange={(e) => setNewPot({ ...newPot, label: e.target.value })}
+              />
+              <input
+                type="color"
+                value={newPot.color}
+                style={{ width: 32, padding: 2 }}
+                onChange={(e) => setNewPot({ ...newPot, color: e.target.value })}
+              />
+              <select
+                value={newPot.gauge}
+                onChange={(e) => setNewPot({ ...newPot, gauge: e.target.value })}
+              >
+                {["0.75 mm²", "1.0 mm²", "1.5 mm²", "2.5 mm²", "4.0 mm²", "Cat5e 网线"].map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+              <button
+                className="save"
+                onClick={() => {
+                  const nm = newPot.name.trim();
+                  if (!nm) return;
+                  const next = [
+                    ...(p.potentials || []).filter((x) => x.name !== nm),
+                    { id: "pot-" + uid(), ...newPot, name: nm, role: "control", builtin: false },
+                  ];
+                  onUpdatePotentials(next);
+                  setNewPot({ ...newPot, name: "", label: "" });
+                }}
+              >
+                + 添加电位点
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewMode === "sheets" ? (
+        <div className="sch-layout">
+          <aside className="sch-sheet-nav">
+            <div className="sch-nav-hdr">
+              <b>图纸目录 ({model.sheets.length})</b>
+              <span className={comp.allGatesPassed ? "badge-ok" : "badge-err"}>
+                {comp.allGatesPassed ? "G1–G5✓" : `${comp.errorCount}异常`}
+              </span>
+            </div>
+            <div className="sch-nav-list">
+              {model.sheets.map((sh, idx) => (
+                <button
+                  key={sh.pageCode}
+                  className={`sch-sheet-btn ${idx === safeSheetIdx ? "active" : ""}`}
+                  onClick={() => setActiveSheetIdx(idx)}
+                >
+                  <div className="sch-sheet-top">
+                    <b>P{sh.sheetNo}</b>
+                    <span>{sh.pageCode}</span>
+                  </div>
+                  <div className="sch-sheet-ttl">{sh.title}</div>
+                  <small>{sh.wireIds.length} 条连线</small>
+                </button>
+              ))}
+            </div>
+          </aside>
+          <div className="sch-body">
+            {activeSheet && (
+              <SheetSvg
+                svgRef={svgRef}
+                p={p}
+                model={model}
+                sheet={activeSheet}
+                selectedKey={selectedKey}
+                selectedLine={selectedLine}
+                pickItem={pickItem}
+                pickLine={pickLine}
+                onJumpSheet={(idx) => setActiveSheetIdx(idx)}
+                zoom={schZoom}
+              />
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="sch-body">
+          <div style={{ width: "100%", maxWidth: 1180, alignSelf: "flex-start" }}>
+            <div className="sch-gate-bar">
+              {comp.gates.map((g) => (
+                <div key={g.id} className={`sch-gate-pill ${g.passed ? "ok" : "fail"}`}>
+                  <strong>{g.id} {g.name}</strong>
+                  <span>{g.passed ? "✓ 通过" : `✕ ${g.detail}`}</span>
+                </div>
+              ))}
+            </div>
+
+            {(comp.issues.length > 0 || comp.toBeCalibrated.length > 0) && (
+              <div className="sch-issue-panel">
+                {comp.issues.map((iss, idx) => (
+                  <div
+                    key={`${iss.code}-${idx}`}
+                    className={`sch-issue-row ${iss.level}`}
+                    onClick={() => iss.deviceKey && pickItem && pickItem(iss.deviceKey)}
+                  >
+                    <b>[{iss.code}] {iss.title}</b>
+                    <span>{iss.detail}</span>
+                  </div>
+                ))}
+                {comp.toBeCalibrated.length > 0 && (
+                  <div className="sch-calib-bar">
+                    <strong>【整定】现场待整定项（未提供实测值时保持占位提示）：</strong>
+                    {comp.toBeCalibrated.map((txt, idx) => (
+                      <span key={idx}>{txt}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="sch-kpi-bar">
+              <div className="sch-kpi-card">
+                <b>{model.audit.totalDevices}</b>
+                <span>在图元器件（=+{locCode}-*）</span>
+              </div>
+              <div className="sch-kpi-card">
+                <b>{model.audit.coveredLines} / {model.audit.totalLines}</b>
+                <span>原理图矢量覆盖（100%）</span>
+              </div>
+              <div className="sch-kpi-card">
+                <b>{model.nets.length}</b>
+                <span>等电位网络总数</span>
+              </div>
+              <div className={`sch-kpi-card ${model.audit.unroutedLines ? "warn" : ""}`}>
+                <b>{model.audit.unroutedLines}</b>
+                <span>未入槽（待布槽/调整）</span>
+              </div>
+              <div className={`sch-kpi-card ${model.audit.overloadedPins.length ? "warn" : ""}`}>
+                <b>{model.audit.overloadedPins.length}</b>
+                <span>单端子超2线告警</span>
+              </div>
+            </div>
+
+            {onAddLine && wiredDevices.length >= 1 && (
+              <div className="sch-add-wire">
+                <strong>+ 原理图加线：</strong>
+                <select
+                  value={devA?.key || ""}
+                  onChange={(e) => {
+                    setAddAKey(e.target.value);
+                    setAddAIdx(0);
+                  }}
+                >
+                  {wiredDevices.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {d.fullTag} ({d.cat})
+                    </option>
+                  ))}
+                </select>
+                <select value={addAIdx} onChange={(e) => setAddAIdx(+e.target.value)}>
+                  {(devA?.ports || []).map((pt) => (
+                    <option key={pt.idx} value={pt.idx}>
+                      {pt.name}
+                    </option>
+                  ))}
+                </select>
+                <span>→</span>
+                <select
+                  value={devB?.key || ""}
+                  onChange={(e) => {
+                    setAddBKey(e.target.value);
+                    setAddBIdx(0);
+                  }}
+                >
+                  {wiredDevices.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {d.fullTag} ({d.cat})
+                    </option>
+                  ))}
+                </select>
+                <select value={addBIdx} onChange={(e) => setAddBIdx(+e.target.value)}>
+                  {(devB?.ports || []).map((pt) => (
+                    <option key={pt.idx} value={pt.idx}>
+                      {pt.name}
+                    </option>
+                  ))}
+                </select>
+                <select value={addRole} onChange={(e) => setAddRole(e.target.value)}>
+                  {Object.entries(wiring).map(([rk, [rlbl]]) => (
+                    <option key={rk} value={rk}>
+                      {rlbl}
+                    </option>
+                  ))}
+                </select>
+                <select value={addGauge} onChange={(e) => setAddGauge(e.target.value)}>
+                  {["0.75 mm²", "1.0 mm²", "1.5 mm²", "2.5 mm²", "4.0 mm²", "6.0 mm²"].map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+                <button className="save" onClick={handleQuickAddWire}>
+                  添加连线（同步 2D/3D）
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+              <input
+                type="search"
+                placeholder="按线号 / 电位 / 位号 / 端子 / 用途筛选..."
+                value={netQuery}
+                onChange={(e) => setNetQuery(e.target.value)}
+                style={{ maxWidth: 320 }}
+              />
+              <span className="muted" style={{ fontSize: 12 }}>
+                显示 {filteredConns.length} / {model.connections.length} 条电气连接（修改线号、线径或删线将实时重绘原理图并同步 2D/3D）
+              </span>
+            </div>
+
+            <table className="sch-net-table">
+              <thead>
+                <tr>
+                  <th>线号 / 等电位</th>
+                  <th>源器件 (=+-) / 端子</th>
+                  <th>目标器件 (=+-) / 端子</th>
+                  <th>回路用途</th>
+                  <th>线径</th>
+                  <th>入槽路径</th>
+                  <th>所在图页</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredConns.map((c) => {
+                  const dA = model.byKey.get(c.fromKey);
+                  const dB = model.byKey.get(c.toKey);
+                  return (
+                    <tr
+                      key={c.id}
+                      className={selectedLine === c.line ? "active" : ""}
+                      onClick={() => pickLine && pickLine(c.line)}
+                    >
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                          <input
+                            value={c.line.wireNo || ""}
+                            placeholder={c.wireNo}
+                            style={{ width: 62, padding: "2px 5px", height: 24 }}
+                            onChange={(e) => onUpdateLine && onUpdateLine(c.line.id, { wireNo: e.target.value })}
+                          />
+                          {(onSyncWireNo || onUpdateLine) && (
+                            <button
+                              title="将该等电位网络的所有连线统一同步为此线号"
+                              style={{ padding: "2px 5px", fontSize: 10.5, height: 24 }}
+                              onClick={() => {
+                                const wn = c.line.wireNo || c.wireNo;
+                                if (onSyncWireNo) onSyncWireNo(c.line.id, wn);
+                                else {
+                                  const res = syncEquipotentialWireNo(p, c.line.id, wn);
+                                  onUpdateLine(c.line.id, { wireNo: wn });
+                                }
+                              }}
+                            >
+                              同电位
+                            </button>
+                          )}
+                          {onUpdateLine && (
+                            <select
+                              title="一键绑定已定义的电位点"
+                              value=""
+                              style={{ width: 76, height: 24, fontSize: 11 }}
+                              onChange={(e) => {
+                                const pt = model.potentials.find((x) => x.name === e.target.value);
+                                if (!pt) return;
+                                onUpdateLine(c.line.id, {
+                                  wireNo: pt.name,
+                                  color: pt.color,
+                                  role: pt.role || c.line.role,
+                                  gauge: pt.gauge || c.line.gauge,
+                                });
+                              }}
+                            >
+                              <option value="">电位...</option>
+                              {model.potentials.map((pt) => (
+                                <option key={pt.name} value={pt.name}>{pt.name}</option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          style={{ padding: "2px 6px", fontWeight: 700, color: "var(--act)" }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pickItem && pickItem(c.fromKey);
+                          }}
+                        >
+                          {dA?.fullTag || c.fromTag}
+                        </button>
+                        <span>/{c.fromPin}</span>
+                      </td>
+                      <td>
+                        <button
+                          style={{ padding: "2px 6px", fontWeight: 700, color: "var(--act)" }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pickItem && pickItem(c.toKey);
+                          }}
+                        >
+                          {dB?.fullTag || c.toTag}
+                        </button>
+                        <span>/{c.toPin}</span>
+                      </td>
+                      <td style={{ color: c.color, fontWeight: 600 }}>{c.roleLabel}</td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <select
+                          value={c.line.gauge || c.gauge}
+                          style={{ height: 24, padding: "0 4px" }}
+                          onChange={(e) => onUpdateLine && onUpdateLine(c.line.id, { gauge: e.target.value })}
+                        >
+                          {["0.5 mm²", "0.75 mm²", "1.0 mm²", "1.5 mm²", "2.5 mm²", "4.0 mm²", "6.0 mm²", "10.0 mm²"].map((g) => (
+                            <option key={g} value={g}>{g}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        {c.routed ? (
+                          <span style={{ color: "#059669", fontWeight: 600 }}>已入槽 {c.length}mm</span>
+                        ) : (
+                          <span style={{ color: "#dc2626", fontWeight: 600 }}>未入槽</span>
+                        )}
+                      </td>
+                      <td>
+                        {[...c.drawnOnSheets].map((code) => {
+                          const sIdx = model.sheets.findIndex((s) => s.pageCode === code);
+                          return (
+                            <button
+                              key={code}
+                              style={{ padding: "1px 5px", fontSize: 11, marginRight: 3 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (sIdx >= 0) {
+                                  setActiveSheetIdx(sIdx);
+                                  setViewMode("sheets");
+                                }
+                              }}
+                            >
+                              {code}
+                            </button>
+                          );
+                        })}
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          {onLocateIn2D && (
+                            <button style={{ padding: "2px 6px", fontSize: 11 }} onClick={() => onLocateIn2D(c.fromKey)}>
+                              2D定位
+                            </button>
+                          )}
+                          {onDeleteLine && (
+                            <button
+                              className="cab-del"
+                              style={{ padding: "2px 6px", fontSize: 11 }}
+                              onClick={() => onDeleteLine(c.line.id)}
+                            >
+                              删线
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

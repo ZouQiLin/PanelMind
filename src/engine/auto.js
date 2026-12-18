@@ -526,11 +526,32 @@ export function analyzeThermal(p, ambientC = 35) {
   const needFan = internalC > 45;
   // Required airflow (m³/h) to hold ΔT <= 10 K
   const requiredAirflow = needFan ? Math.ceil((3.1 * totalWatts) / 10) : 0;
+
+  // Detect installed cooling fans (via cabinet accessories or散热温控 components)
+  let installedAirflowM3h = 0;
+  if (p.accessories?.coolingFan || p.accessories?.fan) installedAirflowM3h += 55;
+  for (const o of realItems) {
+    if (o.cat === "散热温控" || /SK\s*32|风扇/i.test(`${o.model || ""} ${o.name || ""}`)) {
+      const large = /3240|180/i.test(`${o.model || ""} ${o.name || ""}`) || (o.w || 0) >= 200;
+      installedAirflowM3h += large ? 180 : 55;
+    }
+  }
+  const hasFan = installedAirflowM3h > 0;
+  const withFanDeltaT = hasFan
+    ? r1(Math.min(deltaT, (3.1 * totalWatts) / Math.max(1, installedAirflowM3h) + 2))
+    : deltaT;
+  const withFanInternalC = r1(ambientC + withFanDeltaT);
+  const fanSufficient = !needFan || (hasFan && installedAirflowM3h >= requiredAirflow && withFanInternalC <= 45);
+
   const fanRecommendation = !needFan
     ? "自然散热即可满足（建议保留顶部/底部散热余量）"
-    : requiredAirflow <= 55
-      ? `建议加装威图 SK 3238.100 过滤风扇（55 m³/h）+ 出风百叶网`
-      : `建议加装威图 SK 3240.100 大风量过滤风扇（180 m³/h）+ 出风百叶网`;
+    : hasFan && fanSufficient
+      ? `已配强制风冷（${installedAirflowM3h} m³/h ≥ 需求 ${requiredAirflow} m³/h），风冷后柜内约 ${withFanInternalC}℃（达标）`
+      : hasFan
+        ? `当前风机风量 ${installedAirflowM3h} m³/h 不足（需 ≥ ${requiredAirflow} m³/h），建议升级大风量风扇`
+        : requiredAirflow <= 55
+          ? `建议加装威图 SK 3238.100 过滤风扇（55 m³/h）+ 出风百叶网`
+          : `建议加装威图 SK 3240.100 大风量过滤风扇（180 m³/h）+ 出风百叶网`;
 
   return {
     totalWatts,
@@ -540,8 +561,196 @@ export function analyzeThermal(p, ambientC = 35) {
     internalC,
     needFan,
     requiredAirflow,
+    installedAirflowM3h,
+    withFanDeltaT,
+    withFanInternalC,
+    fanSufficient,
     fanRecommendation,
   };
+}
+
+function parsePsuRatedAmps(o) {
+  const ep = o.elecParams || {};
+  if (ep.ratedCurrent) {
+    const m = String(ep.ratedCurrent).match(/(\d+(?:\.\d+)?)/);
+    if (m) return Number(m[1]);
+  }
+  const m = `${o.model || ""} ${o.name || ""}`.toUpperCase();
+  if (/6EP1332|HDR-60|NDR-60|LRS-50|LRS-75|2\.5A/.test(m)) return 2.5;
+  if (/6EP1333|HDR-100|NDR-120|ABL8MEM24050|\b5A\b/.test(m)) return 5;
+  if (/6EP1334|NDR-240|RSP-240|ABL8RPM24100|\b10A\b/.test(m)) return 10;
+  if (/NDR-480|6EP1436|ABL8WPS24200|\b20A\b/.test(m)) return 20;
+  const ampMatch = m.match(/(\d+(?:\.\d+)?)\s*A\b/);
+  if (ampMatch) return Number(ampMatch[1]);
+  const wMatch = m.match(/(?:HDR|NDR|MDR|LRS|RSP)-(\d+)/);
+  if (wMatch) return r1(Number(wMatch[1]) / 24);
+  return 5;
+}
+
+function estimateDcLoadAmps(o) {
+  const ep = o.elecParams || {};
+  if (ep.dcCurrentA !== undefined && ep.dcCurrentA !== "") {
+    const v = Number(ep.dcCurrentA);
+    if (!Number.isNaN(v) && v >= 0) return v;
+  }
+  const m = `${o.model || ""} ${o.name || ""}`;
+  switch (o.cat) {
+    case "PLC":
+      return /1SR|1ST|1CR|CPU|121|151/i.test(m) || (o.w || 0) >= 65 ? 0.45 : 0.18;
+    case "HMI触摸屏":
+      return (o.w || 0) >= 240 ? 0.75 : 0.55;
+    case "通信网络":
+      return 0.25;
+    case "安全隔离":
+      return 0.15;
+    case "继电器":
+    case "继电器底座":
+      return 0.04;
+    case "按钮指示":
+      return /灯|BVB|ND16|带灯/i.test(m) ? 0.025 : 0;
+    case "接触器":
+      return /24V|BD\b/i.test(m) ? 0.12 : 0;
+    case "仪表":
+      return 0.08;
+    default:
+      return 0;
+  }
+}
+
+export function analyzePowerBudget(p) {
+  const realItems = (p.items || []).filter(real);
+  const psus = realItems.filter((o) => o.cat === "电源");
+  const capacityA = r1(psus.reduce((s, o) => s + parsePsuRatedAmps(o), 0));
+  const loads = [];
+  for (const o of realItems) {
+    const amps = estimateDcLoadAmps(o);
+    if (amps > 0) {
+      loads.push({
+        key: o.key,
+        tag: o.tag,
+        cat: o.cat,
+        model: o.model || o.name,
+        amps: r1(amps),
+      });
+    }
+  }
+  const totalA = r1(loads.reduce((s, l) => s + l.amps, 0));
+  const designA = r1(totalA * 1.2); // 20% engineering margin
+  const hasPsu = psus.length > 0;
+  const loadPct = capacityA > 0 ? Math.round((totalA / capacityA) * 1000) / 10 : totalA > 0 ? 999 : 0;
+  const overload = totalA > 0 && (!hasPsu || designA > capacityA);
+
+  let recommendation = "当前无 24V 直流负载";
+  if (totalA > 0 && !hasPsu) {
+    recommendation = `柜内需 DC24V 负载 ${totalA}A（含20%余量需 ${designA}A），但未配置开关电源！`;
+  } else if (overload) {
+    const recA = designA <= 2.5 ? "2.5A (HDR-60-24)" : designA <= 5 ? "5A (NDR-120-24 / 6EP1333)" : designA <= 10 ? "10A (NDR-240-24 / 6EP1334)" : "20A (NDR-480-24)";
+    recommendation = `24V 电源容量告警：实配 ${capacityA}A < 校核需求 ${designA}A（负载率 ${loadPct}%），建议扩容至 ${recA}`;
+  } else if (hasPsu) {
+    recommendation = `24V 电源容量充足：实配 ${capacityA}A，预计负载 ${totalA}A（含20%余量 ${designA}A，占用 ${loadPct}%）`;
+  }
+
+  return {
+    psus: psus.map((o) => ({ key: o.key, tag: o.tag, model: o.model, amps: parsePsuRatedAmps(o) })),
+    loads,
+    hasPsu,
+    capacityA,
+    totalA,
+    designA,
+    loadPct,
+    overload,
+    recommendation,
+  };
+}
+
+export function analyzeDoorSwingCollision(p) {
+  const plateOffX = (p.width - p.w) / 2;
+  const plateOffY = (p.height - p.h) / 2;
+  const doorItems = (p.items || []).filter(
+    (o) => o.face === 1 && real(o) && o.cat !== "铭牌",
+  );
+  const plateItems = (p.items || []).filter((o) => o.face === 0 && real(o));
+  const collisions = [];
+  const collisionKeys = new Set();
+
+  if (!doorItems.length || !plateItems.length) {
+    return { collisions, collisionKeys };
+  }
+
+  for (const dItem of doorItems) {
+    const inwardD = Math.max(18, (Number(dItem.d) || 42) - 8);
+    const dY0 = dItem.y;
+    const dY1 = dY0 + dItem.h;
+    const xL = dItem.x;
+    const xR = dItem.x + dItem.w;
+    // Sample door inner footprint around hinge axis at (x=0, z=p.depth)
+    const samplePts = [];
+    for (const tx of [0, 0.25, 0.5, 0.75, 1]) {
+      for (const tz of [0, 0.5, 1]) {
+        samplePts.push([xL + (xR - xL) * tx, -inwardD * tz]);
+      }
+    }
+
+    for (const pItem of plateItems) {
+      const pY0 = plateOffY + pItem.y;
+      const pY1 = pY0 + pItem.h;
+      if (Math.min(dY1, pY1) - Math.max(dY0, pY0) <= 1) continue;
+
+      const pX0 = plateOffX + pItem.x;
+      const pX1 = pX0 + pItem.w;
+      const pZ0 = 22;
+      const pZ1 = 22 + depth(pItem);
+      const plateCorners = [
+        [pX0, pZ0],
+        [pX1, pZ0],
+        [pX0, pZ1],
+        [pX1, pZ1],
+      ];
+
+      let hitAngle = null;
+      for (let deg = 0; deg <= 100; deg += 5) {
+        const rad = (-deg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        for (const [lx, lz] of samplePts) {
+          const wx = lx * cos + lz * sin;
+          const wz = p.depth - lx * sin + lz * cos;
+          if (wx >= pX0 + 1 && wx <= pX1 - 1 && wz >= pZ0 && wz <= pZ1 - 1) {
+            hitAngle = deg;
+            break;
+          }
+        }
+        if (hitAngle === null) {
+          // Inverse-transform plate corners into door frame (rotation by -rad)
+          for (const [wx, wz] of plateCorners) {
+            const dz = wz - p.depth;
+            const lx = wx * cos - dz * sin;
+            const lz = wx * sin + dz * cos;
+            if (lx >= xL + 1 && lx <= xR - 1 && lz >= -inwardD && lz <= 0) {
+              hitAngle = deg;
+              break;
+            }
+          }
+        }
+        if (hitAngle !== null) break;
+      }
+
+      if (hitAngle !== null) {
+        collisionKeys.add(dItem.key);
+        collisionKeys.add(pItem.key);
+        collisions.push({
+          doorKey: dItem.key,
+          doorTag: dItem.tag,
+          plateKey: pItem.key,
+          plateTag: pItem.tag,
+          angleDeg: hitAngle,
+          message: `开门 ${hitAngle}° 扫掠干涉：前门 ${dItem.tag} 与安装板 ${pItem.tag} 碰撞`,
+        });
+      }
+    }
+  }
+
+  return { collisions, collisionKeys };
 }
 
 export function autoWireByPotential(p) {
@@ -901,4 +1110,161 @@ export function autoWireByPotential(p) {
     project: assignWireNumbers({ ...p, items: nextItems, lines }),
     addedCount,
   };
+}
+
+function makeDefaultBusbar(type, parts, p, tag) {
+  const isPe = type === "PE";
+  const fromLib = (parts || []).find((o) =>
+    o.cat === "汇流排" && (isPe ? /PE-BAR/i.test(o.model || "") : /N-BAR/i.test(o.model || "")),
+  );
+  const bw = fromLib?.w || 96;
+  const bh = fromLib?.h || 20;
+  const pins = fromLib?.pins?.length
+    ? structuredClone(fromLib.pins)
+    : Array.from({ length: 12 }, (_, idx) => [
+        `${type}${idx + 1}`,
+        r1(8 + (idx * (bw - 16)) / 11),
+        r1(bh / 2),
+        "上",
+        14,
+      ]);
+  return {
+    ...(fromLib || {
+      id: `${type}-BAR-12`,
+      kind: "part",
+      cat: "汇流排",
+      brand: "通用辅材",
+      model: `${type}-BAR-12`,
+      name: isPe ? "黄绿底座 12孔接地铜汇流排 (PE)" : "蓝色绝缘 12孔零线铜汇流排 (N)",
+      d: 18,
+      healthy3d: true,
+    }),
+    key: uid(),
+    tag,
+    face: 0,
+    w: bw,
+    h: bh,
+    pins,
+    x: isPe ? 24 : r1(Math.max(130, (p.w || 500) - bw - 24)),
+    y: r1(Math.max(12, (p.h || 500) - bh - 12)),
+    autoDefault: type,
+  };
+}
+
+function makeDefaultRelays(parts, existingItems, p, count = 4) {
+  const tpl = (parts || []).find(
+    (o) => o.cat === "继电器" && /RXM2LB2BD/i.test(o.model || ""),
+  ) || (parts || []).find((o) => o.cat === "继电器");
+  const rw = tpl?.w || 22;
+  const rh = tpl?.h || 72;
+  const rd = tpl?.d || 68;
+  const pins = tpl?.pins?.length
+    ? structuredClone(tpl.pins)
+    : [
+        ["11", 4, rh - 6, "上", 42],
+        ["21", rw - 4, rh - 6, "上", 42],
+        ["14", 4, 6, "下", 42],
+        ["24", rw - 4, 6, "下", 42],
+        ["A1", r1(rw / 2), rh - 6, "上", 42],
+        ["A2", r1(rw / 2), 6, "下", 42],
+        ["12", 4, r1(rh * 0.65), "上", 42],
+        ["22", rw - 4, r1(rh * 0.65), "上", 42],
+      ];
+
+  // Find a DIN rail center Y on mounting plate, else lower control row
+  const rails0 = existingItems.filter((o) => o.face === 0 && o.kind === "rail").sort((a, b) => a.y - b.y);
+  const targetRail = rails0[1] || rails0[0];
+  const baseY = targetRail ? r1(targetRail.y + targetRail.h / 2 - rh / 2) : r1(Math.max(40, (p.h || 500) * 0.45));
+  const totalW = count * (rw + 4);
+  let startX = r1(Math.max(24, (p.w || 500) - totalW - 30));
+  const overlapsAny = (rx, ry) =>
+    existingItems.some(
+      (o) =>
+        o.face === 0 &&
+        o.kind !== "rail" &&
+        Math.min(rx + totalW, o.x + o.w) - Math.max(rx, o.x) > -4 &&
+        Math.min(ry + rh, o.y + o.h) - Math.max(ry, o.y) > -4,
+    );
+  if (overlapsAny(startX, baseY)) {
+    for (let cy = 40; cy <= (p.h || 500) - rh - 40; cy += 30) {
+      for (let cx = 24; cx <= (p.w || 500) - totalW - 24; cx += 24) {
+        if (!overlapsAny(cx, cy)) {
+          startX = r1(cx);
+          break;
+        }
+      }
+    }
+  }
+
+  const out = [];
+  let idx = 1;
+  for (let k = 0; k < count; k++) {
+    while (existingItems.some((o) => o.tag === `KA${idx}`) || out.some((o) => o.tag === `KA${idx}`)) idx++;
+    out.push({
+      ...(tpl || {
+        id: "RXM2LB2BD+RXZE1M2C",
+        kind: "part",
+        cat: "继电器",
+        brand: "施耐德",
+        model: "RXM2LB2BD+RXZE1M2C",
+        name: "施耐德 DC24V 中间继电器 (2CO)",
+        healthy3d: true,
+      }),
+      key: uid(),
+      tag: `KA${idx}`,
+      face: 0,
+      w: rw,
+      h: rh,
+      d: rd,
+      pins: structuredClone(pins),
+      x: r1(Math.min((p.w || 500) - rw - 6, startX + k * (rw + 4))),
+      y: baseY,
+      autoDefault: "RELAY",
+    });
+  }
+  return out;
+}
+
+export function syncCabinetDefaults(p, parts, opts = {}) {
+  const prev = p.defaults || { peBar: false, nBar: false, relayBank: false };
+  const nextDefaults = { ...prev, ...opts };
+  let items = [...(p.items || [])];
+  let lines = [...(p.lines || [])];
+
+  if (opts.peBar === true) {
+    const hasPe = items.some((o) => o.cat === "汇流排" && /PE/i.test(`${o.tag} ${o.model}`));
+    if (!hasPe) items.push(makeDefaultBusbar("PE", parts, p, "PE"));
+  } else if (opts.peBar === false) {
+    const rmKeys = new Set(items.filter((o) => o.autoDefault === "PE").map((o) => o.key));
+    if (rmKeys.size) {
+      items = items.filter((o) => !rmKeys.has(o.key));
+      lines = lines.filter((l) => !rmKeys.has(l.a?.key) && !rmKeys.has(l.b?.key));
+    }
+  }
+
+  if (opts.nBar === true) {
+    const hasN = items.some((o) => o.cat === "汇流排" && /^N\b|N-BAR/i.test(`${o.tag} ${o.model}`));
+    if (!hasN) items.push(makeDefaultBusbar("N", parts, p, "N"));
+  } else if (opts.nBar === false) {
+    const rmKeys = new Set(items.filter((o) => o.autoDefault === "N").map((o) => o.key));
+    if (rmKeys.size) {
+      items = items.filter((o) => !rmKeys.has(o.key));
+      lines = lines.filter((l) => !rmKeys.has(l.a?.key) && !rmKeys.has(l.b?.key));
+    }
+  }
+
+  if (opts.relayBank === true) {
+    const relays = items.filter((o) => o.cat === "继电器");
+    if (relays.length < 2) {
+      items.push(...makeDefaultRelays(parts, items, p, 4));
+    }
+  } else if (opts.relayBank === false) {
+    const rmKeys = new Set(items.filter((o) => o.autoDefault === "RELAY").map((o) => o.key));
+    if (rmKeys.size) {
+      items = items.filter((o) => !rmKeys.has(o.key));
+      lines = lines.filter((l) => !rmKeys.has(l.a?.key) && !rmKeys.has(l.b?.key));
+    }
+  }
+
+  return { ...p, defaults: nextDefaults, items, lines };
 }

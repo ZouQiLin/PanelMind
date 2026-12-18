@@ -35,6 +35,8 @@ def run(tmp, edz):
     pm.CACHE = catalog.CACHE = tmp/'library'
     pm.COMP_DIR = tmp/'parts'
     pm.CUSTOM_DIR = pm.COMP_DIR/'custom'
+    pm.PROJECTS_DIR = tmp/'projects'
+    pm.PROJECTS_BACKUP_DIR = pm.PROJECTS_DIR/'backups'
     pm.CACHE.mkdir()
     pm.CUSTOM_DIR.mkdir(parents=True)
     (tmp/'scripts').mkdir()
@@ -53,6 +55,25 @@ def run(tmp, edz):
             assert json.loads(call('/library/save', json.dumps(part).encode()))['ok']
         assert len(json.loads(call('/parts'))) == 1
         print('health, save, reload, duplicate OK')
+
+        # Project persistence & backup verification
+        proj_payload = {
+            'id': 'qa_proj_1',
+            'projectName': 'QA测试工程',
+            'activeIdx': 0,
+            'cabinets': [{'name': '控制柜1', 'width': 800, 'height': 1800, 'depth': 600, 'w': 700, 'h': 1680, 'items': [], 'lines': []}],
+            'auto': False,
+        }
+        save_res = json.loads(call('/projects/save', json.dumps(proj_payload).encode(), **{'Content-Type': 'application/json'}))
+        assert save_res['ok'] and save_res['backupCreated'] is True
+        plist = json.loads(call('/projects'))
+        assert any(r['id'] == 'qa_proj_1' and r['projectName'] == 'QA测试工程' for r in plist)
+        loaded_proj = json.loads(call('/projects/qa_proj_1'))
+        assert loaded_proj['projectName'] == 'QA测试工程'
+        assert list(pm.PROJECTS_BACKUP_DIR.glob('qa_proj_1_*.json'))
+        del_res = json.loads(call('/projects/delete', json.dumps({'id': 'qa_proj_1'}).encode(), **{'Content-Type': 'application/json'}))
+        assert del_res['ok'] and not (pm.PROJECTS_DIR / 'qa_proj_1.panelmind.json').exists()
+        print('projects save/list/load/backup/delete OK')
         if edz:
             for _ in range(2):
                 assert int(call('/import',edz.read_bytes())) > 0

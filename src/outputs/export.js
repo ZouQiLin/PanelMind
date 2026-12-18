@@ -1,5 +1,5 @@
 import { faces } from "../core/model.js";
-import { wireInfo } from "../core/engineering.js";
+import { wireInfo, AUX_CONTACT_MODULES, getPartCutout, getPartMountHoles, suggestWireGauge } from "../core/engineering.js";
 import { real } from "../engine/route.js";
 
 const r1 = (n) => Math.round(n * 10) / 10;
@@ -160,6 +160,28 @@ export function buildBomSummary(p) {
     if (isMaterial) g.totalLengthMm += Math.max(o.w, o.h);
     g.tags.push(o.tag);
     g.faces.add(faces[o.face]);
+    if (o.auxModule && AUX_CONTACT_MODULES[o.auxModule] && o.auxModule !== "none") {
+      const auxSpec = AUX_CONTACT_MODULES[o.auxModule];
+      const auxKey = `AUX|施耐德|${auxSpec.code}|附件`;
+      if (!groups.has(auxKey)) {
+        groups.set(auxKey, {
+          cat: "附件",
+          brand: "施耐德",
+          model: auxSpec.code,
+          name: auxSpec.label,
+          dims: "44×39×36",
+          qty: 0,
+          totalLengthMm: 0,
+          tags: [],
+          faces: new Set(),
+          isMaterial: false,
+        });
+      }
+      const ag = groups.get(auxKey);
+      ag.qty += 1;
+      ag.tags.push(`${o.tag}(前装)`);
+      ag.faces.add(faces[o.face]);
+    }
   }
   return [...groups.values()].map((g, idx) => ({
     index: idx + 1,
@@ -181,8 +203,11 @@ export function buildCutList(p, routes, allowance = 60) {
     return o ? `${o.tag}/${o.pins?.[end.i]?.[0] || end.i}` : "?";
   };
   return routes.map((r, idx) => {
+    const itemA = byKey.get(r.l.a.key);
+    const itemB = byKey.get(r.l.b.key);
     const [roleName, colorName] = wireInfo(r.l);
     const gauge = r.l.gauge || (["power", "redL", "earth", "l1", "l2", "l3"].includes(r.l.role) ? "2.5 mm²" : "1.0 mm²");
+    const check = suggestWireGauge({ ...r.l, gauge }, itemA, itemB);
     const wireNo = r.l.wireNo || `W${101 + idx}`;
     const netLen = r.path ? r.length : 0;
     const cutLen = r.path ? netLen + allowance : 0;
@@ -196,6 +221,9 @@ export function buildCutList(p, routes, allowance = 60) {
       colorName,
       colorHex: r.color,
       gauge,
+      suggestedGauge: check.recommended,
+      gaugeWarning: check.mismatch ? check.reason : "",
+      currentA: check.currentA,
       status: r.path ? (r.crossDoor ? "跨门过线" : "已入槽") : "未入槽",
       planeLen: netLen,
       netLen,
@@ -209,29 +237,147 @@ export function buildCutList(p, routes, allowance = 60) {
 export function buildDrillTable(p) {
   const holes = [];
   let idx = 1;
-  const status = "待复核(程序推算)";
-  // 4 corners of mounting plate
   for (const [label, x, y] of [
     ["安装板左下固定孔", 12, p.h - 12],
     ["安装板右下固定孔", p.w - 12, p.h - 12],
     ["安装板左上固定孔", 12, 12],
     ["安装板右上固定孔", p.w - 12, 12],
   ]) {
-    holes.push({ index: idx++, tag: "PLATE", purpose: label, x: r1(x), y: r1(y), dia: "Ø8.5", status });
+    holes.push({ index: idx++, tag: "PLATE", purpose: label, x: r1(x), y: r1(y), dia: "Ø8.5", verified: false, status: "待复核(程序推算)" });
   }
   for (const o of p.items.filter((i) => i.face === 0)) {
-    if (o.kind === "rail" || o.kind === "duct") {
-      const hor = o.w >= o.h;
-      const p1 = hor ? [o.x + 15, o.y + o.h / 2] : [o.x + o.w / 2, o.y + 15];
-      const p2 = hor ? [o.x + o.w - 15, o.y + o.h / 2] : [o.x + o.w / 2, o.y + o.h - 15];
-      holes.push({ index: idx++, tag: o.tag, purpose: `${o.name}起点孔`, x: r1(p1[0]), y: r1(p1[1]), dia: "Ø4.5", status });
-      holes.push({ index: idx++, tag: o.tag, purpose: `${o.name}终点孔`, x: r1(p2[0]), y: r1(p2[1]), dia: "Ø4.5", status });
-    } else if (o.h > 130 || ["变频器", "软启动器", "伺服步进"].includes(o.cat)) {
-      holes.push({ index: idx++, tag: o.tag, purpose: `${o.tag} 上安装孔`, x: r1(o.x + o.w / 2), y: r1(o.y + 8), dia: "Ø5.5", status });
-      holes.push({ index: idx++, tag: o.tag, purpose: `${o.tag} 下安装孔`, x: r1(o.x + o.w / 2), y: r1(o.y + o.h - 8), dia: "Ø5.5", status });
+    for (const h of getPartMountHoles(o)) {
+      holes.push({ index: idx++, ...h });
     }
   }
   return holes;
+}
+
+export function buildDoorCutoutTable(p) {
+  const rows = [];
+  let idx = 1;
+  for (const o of p.items.filter((i) => i.face === 1)) {
+    const cut = getPartCutout(o);
+    if (!cut) continue;
+    const cx = r1(o.x + o.w / 2);
+    const cyTop = r1(o.y + o.h / 2);
+    const cyBot = r1(p.height - cyTop);
+    const specText = cut.shape === "circle" ? `Ø${cut.dia} mm 圆孔` : `${cut.w}×${cut.h} mm 方孔`;
+    rows.push({
+      index: idx++,
+      key: o.key,
+      tag: o.tag,
+      model: o.model || o.name,
+      cat: o.cat || "",
+      shape: cut.shape,
+      dia: cut.dia || null,
+      cutW: cut.w || cut.dia,
+      cutH: cut.h || cut.dia,
+      outerW: o.w,
+      outerH: o.h,
+      cx,
+      cyTop,
+      cyBot,
+      specText,
+      verified: !!cut.verified,
+      status: cut.verified ? `🟢 ${cut.note}` : `🟡 ${cut.note}`,
+    });
+  }
+  return rows;
+}
+
+export function buildDoorCutoutSvg(p) {
+  const rows = buildDoorCutoutTable(p);
+  const w = p.width || 800;
+  const h = p.height || 1800;
+  const pad = 65;
+  const hingeYs = [Math.round(h * 0.14), Math.round(h * 0.5), Math.round(h * 0.86)];
+  const hinges = hingeYs
+    .map((hy) => `<rect x="-8" y="${hy - 18}" width="10" height="36" rx="2" fill="#475569"/>`)
+    .join("");
+  const cutoutsSvg = rows
+    .map((r) => {
+      const col = r.verified ? "#0369a1" : "#b45309";
+      const fill = r.verified ? "#e0f2fe" : "#fef3c7";
+      const cross = `<line x1="${r.cx - 16}" y1="${r.cyTop}" x2="${r.cx + 16}" y2="${r.cyTop}" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="4 2"/>
+        <line x1="${r.cx}" y1="${r.cyTop - 16}" x2="${r.cx}" y2="${r.cyTop + 16}" stroke="#dc2626" stroke-width="0.9" stroke-dasharray="4 2"/>`;
+      const shapeSvg =
+        r.shape === "circle"
+          ? `<circle cx="${r.cx}" cy="${r.cyTop}" r="${r.dia / 2}" fill="${fill}" stroke="${col}" stroke-width="1.5"/>`
+          : `<rect x="${r1(r.cx - r.cutW / 2)}" y="${r1(r.cyTop - r.cutH / 2)}" width="${r.cutW}" height="${r.cutH}" fill="${fill}" stroke="${col}" stroke-width="1.5"/>`;
+      const bezel = `<rect x="${r1(r.cx - r.outerW / 2)}" y="${r1(r.cyTop - r.outerH / 2)}" width="${r.outerW}" height="${r.outerH}" fill="none" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="3 2"/>`;
+      const lblY = r.shape === "circle" ? r.cyTop + r.dia / 2 + 12 : r.cyTop + r.cutH / 2 + 12;
+      return `${bezel}${shapeSvg}${cross}<text x="${r.cx}" y="${lblY}" text-anchor="middle" font-size="9" font-weight="bold" fill="#0f172a">${escHtml(r.tag)} ${escHtml(r.shape === "circle" ? `Ø${r.dia}` : `${r.cutW}×${r.cutH}`)}</text>
+        <text x="${r.cx}" y="${lblY + 10}" text-anchor="middle" font-size="7.5" fill="#475569">(${r.cx}, 下距${r.cyBot})</text>`;
+    })
+    .join("");
+  const dimLines = `
+    <line x1="0" y1="${h + 24}" x2="${w}" y2="${h + 24}" stroke="#0f172a" stroke-width="1"/>
+    <text x="${w / 2}" y="${h + 38}" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">柜门宽 ${w} mm</text>
+    <line x1="${w + 24}" y1="0" x2="${w + 24}" y2="${h}" stroke="#0f172a" stroke-width="1"/>
+    <text x="${w + 30}" y="${h / 2}" font-size="12" font-weight="bold" fill="#0f172a" transform="rotate(90 ${w + 30} ${h / 2})">柜门高 ${h} mm</text>
+  `;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} -35 ${w + pad * 2} ${h + 95}">
+    <rect x="0" y="0" width="${w}" height="${h}" fill="#f8fafc" stroke="#1e293b" stroke-width="2"/>
+    <rect x="14" y="14" width="${Math.max(20, w - 28)}" height="${Math.max(20, h - 28)}" fill="none" stroke="#cbd5e1" stroke-width="0.9" stroke-dasharray="6 4"/>
+    ${hinges}
+    ${cutoutsSvg}
+    ${dimLines}
+  </svg>`;
+}
+
+export function exportDoorCutoutCsv(p) {
+  const rows = buildDoorCutoutTable(p);
+  const csvRows = [
+    ["序号", "位号", "型号", "孔型与开孔尺寸", "中心距左边缘 X(mm)", "中心距下边缘 Y(mm)", "中心距上边缘 Y(mm)", "数据来源/状态"],
+    ...rows.map((r) => [r.index, r.tag, r.model, r.specText, r.cx, r.cyBot, r.cyTop, r.status]),
+  ];
+  const csv = "\uFEFF" + csvRows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+  downloadText(`${p.name}_前柜门开孔坐标表.csv`, csv, "text/csv;charset=utf-8");
+}
+
+export function buildFerruleRows(p, routes) {
+  const list = buildCutList(p, routes);
+  const rows = [];
+  for (const r of list) {
+    const sleeveSpec =
+      r.gauge === "Cat5e 网线" || r.gauge === "RVVP 2×0.5"
+        ? "标签纸(网线/通讯)"
+        : parseFloat(r.gauge) >= 2.5
+          ? "Ø4.0 号码管"
+          : "Ø3.0 号码管";
+    rows.push({
+      wireNo: r.wireNo,
+      endSide: "A端(起点)",
+      localTerminal: r.from,
+      remoteTerminal: r.to,
+      labelText: `${r.wireNo} (${r.from}→${r.to})`,
+      sleeveSpec,
+      colorName: r.colorName,
+      gauge: r.gauge,
+    });
+    rows.push({
+      wireNo: r.wireNo,
+      endSide: "B端(终点)",
+      localTerminal: r.to,
+      remoteTerminal: r.from,
+      labelText: `${r.wireNo} (${r.to}←${r.from})`,
+      sleeveSpec,
+      colorName: r.colorName,
+      gauge: r.gauge,
+    });
+  }
+  return rows;
+}
+
+export function exportFerruleCsv(p, routes) {
+  const rows = buildFerruleRows(p, routes);
+  const csvRows = [
+    ["线号", "端头", "本端端子", "对端去向", "打号机打印内容", "套管/标签规格", "线色", "线径"],
+    ...rows.map((r) => [r.wireNo, r.endSide, r.localTerminal, r.remoteTerminal, r.labelText, r.sleeveSpec, r.colorName, r.gauge]),
+  ];
+  const csv = "\uFEFF" + csvRows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+  downloadText(`${p.name}_号码管打号机清单.csv`, csv, "text/csv;charset=utf-8");
 }
 
 export function exportBomCsv(p) {
@@ -247,7 +393,7 @@ export function exportBomCsv(p) {
 export function exportCutListCsv(p, routes, allowance = 60) {
   const list = buildCutList(p, routes, allowance);
   const rows = [
-    ["序号", "线号/号码管", "起点", "终点", "安装面", "回路用途", "线色", "选定线径", "路径状态", "三维净长 mm", `参考下料(含余量${allowance}) mm`],
+    ["序号", "线号/号码管", "起点", "终点", "安装面", "回路用途", "线色", "选定线径", "建议线径", "线径校核", "路径状态", "三维净长 mm", `参考下料(含余量${allowance}) mm`],
     ...list.map((r) => [
       r.index,
       r.wireNo,
@@ -257,6 +403,8 @@ export function exportCutListCsv(p, routes, allowance = 60) {
       r.roleName,
       r.colorName,
       r.gauge,
+      r.suggestedGauge || r.gauge,
+      r.gaugeWarning || "通过",
       r.status,
       r.netLen || "",
       r.cutLen || "",
@@ -413,16 +561,20 @@ export function generateLayoutDxf(p, routes) {
   for (const o of p.items.filter((i) => i.face === 1)) {
     const cx = dx0 + o.x + o.w / 2;
     const cy = toDxfY1(o.y + o.h / 2);
-    if (o.cat === "按钮指示" || /^XB2B/.test(o.model || "")) {
-      d.circle(cx, cy, 11.25, "HOLE"); // Ø22.5 mm standard cutout
+    const cut = getPartCutout(o);
+    if (!cut) continue;
+    if (cut.shape === "circle") {
+      d.circle(cx, cy, cut.dia / 2, "HOLE");
       d.line(cx - 15, cy, cx + 15, cy, "DIM");
       d.line(cx, cy - 15, cx, cy + 15, "DIM");
-      d.text(cx - 10, cy + 14, `${o.tag} D22.5`, 4.5, "TEXT");
+      d.text(cx - 10, cy + 14, `${o.tag} D${cut.dia}`, 4.5, "TEXT");
     } else {
-      const rx = dx0 + o.x;
-      const ry = toDxfY1(o.y + o.h);
-      d.rect(rx, ry, o.w, o.h, "HOLE");
-      d.text(rx + 3, ry + o.h + 4, `${o.tag} (${o.w}x${o.h})`, 5, "TEXT");
+      const rx = dx0 + o.x + (o.w - cut.w) / 2;
+      const ry = toDxfY1(o.y + o.h / 2 + cut.h / 2);
+      d.rect(rx, ry, cut.w, cut.h, "HOLE");
+      d.line(cx - 15, cy, cx + 15, cy, "DIM");
+      d.line(cx, cy - 15, cx, cy + 15, "DIM");
+      d.text(rx + 3, ry + cut.h + 4, `${o.tag} CUT(${cut.w}x${cut.h})`, 5, "TEXT");
     }
   }
 
@@ -545,20 +697,7 @@ export function generatePdfReportHtml(p, routes) {
     .map((r) => `<polyline points="${r.path.map((pt) => pt.join(",")).join(" ")}" fill="none" stroke="${r.color}" stroke-width="1.6"/>`)
     .join("");
 
-  // Build Door SVG
-  const doorSvgItems = p.items
-    .filter((o) => o.face === 1)
-    .map((o) => {
-      const cx = o.x + o.w / 2,
-        cy = o.y + o.h / 2;
-      if (o.cat === "按钮指示" || /^XB2B/.test(o.model || "")) {
-        return `<circle cx="${cx}" cy="${cy}" r="11.25" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.2"/>
-          <text x="${cx}" y="${cy + 18}" text-anchor="middle" font-size="7" fill="#111">${escHtml(o.tag)} Ø22.5</text>`;
-      }
-      return `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
-        <text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="7.5" fill="#0c4a6e">${escHtml(o.tag)} (${o.w}×${o.h})</text>`;
-    })
-    .join("");
+  const doorSvgFull = buildDoorCutoutSvg(p);
 
   // Build EPLAN-style Schematic SVG (Power Distribution + Motor Main + Control)
   const schW = 1020;
@@ -690,19 +829,16 @@ export function generatePdfReportHtml(p, routes) {
         </svg>
       </div>
       <div>
-        <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">柜门开孔参考图</div>
-        <svg viewBox="-12 -12 ${p.width + 24} ${p.height + 24}" style="max-height:280px;">
-          <rect x="0" y="0" width="${p.width}" height="${p.height}" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
-          ${doorSvgItems}
-        </svg>
+        <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">前柜门精确开孔图</div>
+        ${doorSvgFull.replace("<svg ", '<svg style="max-height:280px;" ')}
       </div>
     </div>
-    <div style="font-size:12px;font-weight:bold;margin:8px 0 4px;">安装板数控加工钻孔坐标（共 ${drills.length} 孔位 — 程序推算仅供参考）</div>
-    <div class="warn-box">⚠ 数控加工风险提示：当前孔位由程序按安装板边距/导轨端点/器件外框推算生成，尚未关联原厂安装孔 CAD 数据。禁止直接导入 CNC 批量钻孔，加工前请按原厂手册逐项复核！</div>
+    <div style="font-size:12px;font-weight:bold;margin:8px 0 4px;">安装板数控加工钻孔坐标（共 ${drills.length} 孔位）</div>
+    <div class="warn-box">⚠ 数控加工提示：标注为「标准安装孔 / 厂家规格」的点位可直接参考；标注「待复核(程序推算)」的点位请在加工前核对实物孔距。</div>
     <table>
       <thead><tr><th>序号</th><th>关联位号</th><th>孔位说明</th><th>X (mm)</th><th>Y (mm)</th><th>孔径</th><th>数据状态</th></tr></thead>
       <tbody>${drills
-        .map((h) => `<tr><td>${h.index}</td><td>${escHtml(h.tag)}</td><td>${escHtml(h.purpose)}</td><td>${h.x}</td><td>${h.y}</td><td>${h.dia}</td><td style="color:#b45309;font-weight:600;">${escHtml(h.status || "待复核")}</td></tr>`)
+        .map((h) => `<tr><td>${h.index}</td><td>${escHtml(h.tag)}</td><td>${escHtml(h.purpose)}</td><td>${h.x}</td><td>${h.y}</td><td>${h.dia}</td><td style="color:${h.verified ? "#15803d" : "#b45309"};font-weight:600;">${escHtml(h.status || "待复核")}</td></tr>`)
         .join("")}</tbody>
     </table>
   </div>

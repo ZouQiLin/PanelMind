@@ -1,0 +1,474 @@
+{
+  "savedMeta": {
+    "ok": true,
+    "id": "S7_1500_ET200SP_标准控制柜",
+    "projectName": "S7-1500_ET200SP_标准控制柜",
+    "savedAt": "2026-12-18T19:14:12",
+    "backupCreated": true
+  },
+  "itemCount": 105,
+  "lineCount": 389,
+  "routedCount": 389,
+  "unroutedCount": 0,
+  "crossDoorCount": 4,
+  "geoIssues": [],
+  "elecIssues": [
+    "[GB 5226.1] PS1/+V1 → QF2/1 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] PS1/-V1 → QF2/3 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] QF2/2 → XT_24V/上24V 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] QF2/4 → XT_24V/上0V 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] XT_24V/上24V → SW1/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] XT_24V/上0V → SW1/M 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] A2/2L+ → DI1/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DI1/L+ → DI2/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DI2/L+ → DI3/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DI3/L+ → DI4/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DI4/L+ → DQ1/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DQ1/L+ → DQ2/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DQ2/L+ → DQ3/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] DQ3/L+ → AI1/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/L+ → AI2/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/L+ → AI3/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/L+ → AQ1/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ1/L+ → AQ2/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ2/L+ → AQ3/L+ 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] PS2/+V1 → QF3/1 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] PS2/-V1 → QF3/3 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] QF3/2 → XT_24V/上1 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] QF3/4 → XT_24V/上5 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI0+ → XT_AI1/上1 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI0- → XT_AI1/上2 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI1+ → XT_AI1/上3 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI1- → XT_AI1/上4 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI2+ → XT_AI1/上5 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI2- → XT_AI1/上6 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI3+ → XT_AI1/上7 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI1/AI3- → XT_AI1/上8 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI0+ → XT_AI1/上17 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI0- → XT_AI1/上18 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI1+ → XT_AI1/上19 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI1- → XT_AI1/上20 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI2+ → XT_AI1/上21 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI2- → XT_AI1/上22 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI3+ → XT_AI1/上23 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI2/AI3- → XT_AI1/上24 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI0+ → XT_AI2/上33 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI0- → XT_AI2/上34 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI1+ → XT_AI2/上35 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI1- → XT_AI2/上36 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI2+ → XT_AI2/上37 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI2- → XT_AI2/上38 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI3+ → XT_AI2/上39 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AI3/AI3- → XT_AI2/上40 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ1/AQ0+ → XT_AQ1/上1 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ1/M0 → XT_AQ1/上2 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ1/AQ1+ → XT_AQ1/上3 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ1/M1 → XT_AQ1/上4 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ2/AQ0+ → XT_AQ1/上9 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ2/M0 → XT_AQ1/上10 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ2/AQ1+ → XT_AQ1/上11 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ2/M1 → XT_AQ1/上12 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ3/AQ0+ → XT_AQ1/上17 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ3/M0 → XT_AQ1/上18 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ3/AQ1+ → XT_AQ1/上19 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽",
+    "[GB 5226.1] AQ3/M1 → XT_AQ1/上20 经过异性线槽（强弱电混槽），建议独立分配动力/信号槽"
+  ],
+  "ductStats": [
+    {
+      "tag": "WDV1",
+      "size": "50×50 mm",
+      "wireCount": 230,
+      "fillPct": 56.6,
+      "recommended": "60×80 mm",
+      "overload": true
+    },
+    {
+      "tag": "WDV2",
+      "size": "50×50 mm",
+      "wireCount": 76,
+      "fillPct": 18.7,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH1",
+      "size": "50×50 mm",
+      "wireCount": 12,
+      "fillPct": 3,
+      "recommended": "25×40 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH2",
+      "size": "50×50 mm",
+      "wireCount": 118,
+      "fillPct": 29.1,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH3",
+      "size": "50×50 mm",
+      "wireCount": 212,
+      "fillPct": 52.2,
+      "recommended": "60×80 mm",
+      "overload": true
+    },
+    {
+      "tag": "WDH4",
+      "size": "50×50 mm",
+      "wireCount": 170,
+      "fillPct": 41.9,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH5",
+      "size": "50×50 mm",
+      "wireCount": 67,
+      "fillPct": 16.5,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH6",
+      "size": "50×50 mm",
+      "wireCount": 80,
+      "fillPct": 19.7,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH7",
+      "size": "50×50 mm",
+      "wireCount": 32,
+      "fillPct": 7.9,
+      "recommended": "60×80 mm",
+      "overload": false
+    },
+    {
+      "tag": "WDH8",
+      "size": "50×50 mm",
+      "wireCount": 0,
+      "fillPct": 0,
+      "recommended": "25×40 mm",
+      "overload": false
+    }
+  ],
+  "clearanceTips": [],
+  "layoutWarnings": {
+    "overlaps": [],
+    "tightDucts": []
+  },
+  "thermal": {
+    "totalWatts": 369,
+    "areaM2": 5.6,
+    "ambientC": 35,
+    "deltaT": 12,
+    "internalC": 47,
+    "needFan": true,
+    "requiredAirflow": 115,
+    "installedAirflowM3h": 55,
+    "withFanDeltaT": 12,
+    "withFanInternalC": 47,
+    "fanSufficient": false,
+    "fanRecommendation": "当前风机风量 55 m³/h 不足（需 ≥ 115 m³/h），建议升级大风量风扇"
+  },
+  "powerBudget": {
+    "capacityA": 20,
+    "totalA": 5.7,
+    "designA": 6.8,
+    "loadPct": 28.5,
+    "overload": false,
+    "recommendation": "24V 电源容量充足：实配 20A，预计负载 5.7A（含20%余量 6.8A，占用 28.5%）"
+  },
+  "doorSwingCollisions": [],
+  "drillsCount": 92,
+  "doorCutouts": [
+    {
+      "index": 1,
+      "key": "c270ddd3-a1c6-412b-be70-ea2581eccba2",
+      "tag": "HMI1",
+      "model": "6AV2124-0QC02-0AX1",
+      "cat": "HMI触摸屏",
+      "shape": "rect",
+      "dia": null,
+      "cutW": 396,
+      "cutH": 291,
+      "outerW": 415,
+      "outerH": 310,
+      "cx": 400,
+      "cyTop": 495,
+      "cyBot": 1505,
+      "specText": "396×291 mm 方孔",
+      "verified": true,
+      "status": "🟢 原厂开孔 396×291 mm"
+    }
+  ],
+  "stockCutPlan": [
+    {
+      "type": "线槽",
+      "size": "50 mm",
+      "keyLabel": "PVC 线槽 (50 mm)",
+      "pieces": [
+        1848,
+        1848,
+        568,
+        568,
+        568,
+        568,
+        568,
+        568,
+        568,
+        568
+      ],
+      "barsNeeded": 5,
+      "totalLength": 8240,
+      "utilizationPct": 82.4,
+      "schedule": [
+        {
+          "barNo": 1,
+          "cuts": [
+            1848
+          ],
+          "used": 1848,
+          "scrap": 152
+        },
+        {
+          "barNo": 2,
+          "cuts": [
+            1848
+          ],
+          "used": 1848,
+          "scrap": 152
+        },
+        {
+          "barNo": 3,
+          "cuts": [
+            568,
+            568,
+            568
+          ],
+          "used": 1704,
+          "scrap": 286
+        },
+        {
+          "barNo": 4,
+          "cuts": [
+            568,
+            568,
+            568
+          ],
+          "used": 1704,
+          "scrap": 286
+        },
+        {
+          "barNo": 5,
+          "cuts": [
+            568,
+            568
+          ],
+          "used": 1136,
+          "scrap": 859
+        }
+      ]
+    },
+    {
+      "type": "导轨",
+      "size": "35 mm",
+      "keyLabel": "TS35 导轨 (35 mm)",
+      "pieces": [
+        552,
+        552,
+        552,
+        552,
+        552,
+        552,
+        552
+      ],
+      "barsNeeded": 3,
+      "totalLength": 3864,
+      "utilizationPct": 64.4,
+      "schedule": [
+        {
+          "barNo": 1,
+          "cuts": [
+            552,
+            552,
+            552
+          ],
+          "used": 1656,
+          "scrap": 334
+        },
+        {
+          "barNo": 2,
+          "cuts": [
+            552,
+            552,
+            552
+          ],
+          "used": 1656,
+          "scrap": 334
+        },
+        {
+          "barNo": 3,
+          "cuts": [
+            552
+          ],
+          "used": 552,
+          "scrap": 1448
+        }
+      ]
+    },
+    {
+      "type": "线槽",
+      "size": "28 mm",
+      "keyLabel": "PVC 线槽 (28 mm)",
+      "pieces": [
+        1700,
+        360
+      ],
+      "barsNeeded": 2,
+      "totalLength": 2060,
+      "utilizationPct": 51.5,
+      "schedule": [
+        {
+          "barNo": 1,
+          "cuts": [
+            1700
+          ],
+          "used": 1700,
+          "scrap": 300
+        },
+        {
+          "barNo": 2,
+          "cuts": [
+            360
+          ],
+          "used": 360,
+          "scrap": 1640
+        }
+      ]
+    }
+  ],
+  "schematic": {
+    "totalSheets": 63,
+    "sheetTitles": [
+      "=AA+EC01/1 图纸目录与规范门禁总览 (0线)",
+      "=DY+EC01/2 进线电源与配电系统图 (24线)",
+      "=KZ+EC01/3 二次控制原理图 (KA1 / KA2 / KA3 / KA4 / KA5) (11线)",
+      "=KZ+EC01/4 二次控制原理图 (KA6 / KA7 / KA8 / KA9 / KA10) (11线)",
+      "=KZ+EC01/5 二次控制原理图 (KA11 / KA12 / KA13 / KA14 / KA15) (11线)",
+      "=KZ+EC01/6 二次控制原理图 (KA16 / KA17 / KA18 / KA19 / KA20) (11线)",
+      "=KZ+EC01/7 二次控制原理图 (KA21 / KA22 / KA23 / KA24 / KA25) (11线)",
+      "=KZ+EC01/8 二次控制原理图 (KA26 / KA27 / KA28 / KA29 / KA30) (11线)",
+      "=KZ+EC01/9 二次控制原理图 (KA31 / KA32 / KA33 / KA34 / KA35) (11线)",
+      "=KZ+EC01/10 二次控制原理图 (KA36 / KA37 / KA38 / KA39 / KA40) (10线)",
+      "=KZ+EC01/11 二次控制原理图 (KA41 / KA42 / KA43 / KA44 / KA45) (11线)",
+      "=KZ+EC01/12 二次控制原理图 (KA46 / KA47 / KA48) (6线)",
+      "=PLC+EC01/13 PLC I/O 接线图 (A1 · 6ES7511-1AK02-0AB0) (5线)",
+      "=PLC+EC01/14 PLC I/O 接线图 (A2 · 6ES7155-6AA02-0BN0) (6线)",
+      "=PLC+EC01/15 PLC I/O 接线图 (DI1 · 6ES7131-6BH01-0BA0) (20线)",
+      "=PLC+EC01/16 PLC I/O 接线图 (DI2 · 6ES7131-6BH01-0BA0) (20线)",
+      "=PLC+EC01/17 PLC I/O 接线图 (DI3 · 6ES7131-6BH01-0BA0) (20线)",
+      "=PLC+EC01/18 PLC I/O 接线图 (DI4 · 6ES7131-6BH01-0BA0) (20线)",
+      "=PLC+EC01/19 PLC I/O 接线图 (DQ1 · 6ES7132-6BH01-0BA0) (20线)",
+      "=PLC+EC01/20 PLC I/O 接线图 (DQ2 · 6ES7132-6BH01-0BA0) (20线)",
+      "=PLC+EC01/21 PLC I/O 接线图 (DQ3 · 6ES7132-6BH01-0BA0) (20线)",
+      "=PLC+EC01/22 PLC I/O 接线图 (AI1 · 6ES7134-6GF00-0AA1) (20线)",
+      "=PLC+EC01/23 PLC I/O 接线图 (AI2 · 6ES7134-6GF00-0AA1) (20线)",
+      "=PLC+EC01/24 PLC I/O 接线图 (AI3 · 6ES7134-6GF00-0AA1) (20线)",
+      "=PLC+EC01/25 PLC I/O 接线图 (AQ1 · 6ES7135-6HD00-0BA1) (12线)",
+      "=PLC+EC01/26 PLC I/O 接线图 (AQ2 · 6ES7135-6HD00-0BA1) (12线)",
+      "=PLC+EC01/27 PLC I/O 接线图 (AQ3 · 6ES7135-6HD00-0BA1) (10线)",
+      "=PLC+EC01/28 PLC I/O 接线图 (SM1 · 6ES7193-6PA00-0AA0) (0线)",
+      "=XT+EC01/29 端子排图 (XT_DI1 #1) (9线)",
+      "=XT+EC01/30 端子排图 (XT_DI1 #2) (9线)",
+      "=XT+EC01/31 端子排图 (XT_DI1 #3) (9线)",
+      "=XT+EC01/32 端子排图 (XT_DI1 #4) (5线)",
+      "=XT+EC01/33 端子排图 (XT_DI2 #5) (9线)",
+      "=XT+EC01/34 端子排图 (XT_DI2 #6) (9线)",
+      "=XT+EC01/35 端子排图 (XT_DI2 #7) (9线)",
+      "=XT+EC01/36 端子排图 (XT_DI2 #8) (5线)",
+      "=XT+EC01/37 端子排图 (XT_24V #9) (9线)",
+      "=XT+EC01/38 端子排图 (XT_24V #10) (7线)",
+      "=XT+EC01/39 端子排图 (XT_DO1 #11) (9线)",
+      "=XT+EC01/40 端子排图 (XT_DO1 #12) (9线)",
+      "=XT+EC01/41 端子排图 (XT_DO1 #13) (9线)",
+      "=XT+EC01/42 端子排图 (XT_DO1 #14) (5线)",
+      "=XT+EC01/43 端子排图 (XT_DO2 #15) (9线)",
+      "=XT+EC01/44 端子排图 (XT_DO2 #16) (9线)",
+      "=XT+EC01/45 端子排图 (XT_DO2 #17) (9线)",
+      "=XT+EC01/46 端子排图 (XT_DO2 #18) (5线)",
+      "=XT+EC01/47 端子排图 (XT_AC) (3线)",
+      "=XT+EC01/48 端子排图 (XT_DO3 #20) (9线)",
+      "=XT+EC01/49 端子排图 (XT_DO3 #21) (9线)",
+      "=XT+EC01/50 端子排图 (XT_DO3 #22) (9线)",
+      "=XT+EC01/51 端子排图 (XT_DO3 #23) (5线)",
+      "=XT+EC01/52 端子排图 (XT_AI1 #24) (9线)",
+      "=XT+EC01/53 端子排图 (XT_AI1 #25) (9线)",
+      "=XT+EC01/54 端子排图 (XT_AI1 #26) (6线)",
+      "=XT+EC01/55 端子排图 (XT_AI2 #27) (9线)",
+      "=XT+EC01/56 端子排图 (XT_AI2 #28) (9线)",
+      "=XT+EC01/57 端子排图 (XT_AI2 #29) (6线)",
+      "=XT+EC01/58 端子排图 (XT_AQ1 #30) (9线)",
+      "=XT+EC01/59 端子排图 (XT_AQ1 #31) (9线)",
+      "=XT+EC01/60 端子排图 (XT_AQ1 #32) (6线)",
+      "=XT+EC01/61 端子排图 (PE) (6线)",
+      "=XT+EC01/62 端子排图 (N) (2线)",
+      "=NET+EC01/63 以太网与工业通讯拓扑图 (A1 / SW1 / A2 / HMI1 / AI1 / XT_AI1 / AI2 / XT_AI2 / AI3 / AQ1 / XT_AQ1 / AQ2 / AQ3) (75线)"
+    ],
+    "audit": {
+      "totalDevices": 86,
+      "totalLines": 389,
+      "coveredLines": 389,
+      "uncoveredLines": 0,
+      "routedLines": 389,
+      "unroutedLines": 0,
+      "brokenEndpointLines": 0,
+      "overloadedPins": [],
+      "coverageOk": true
+    },
+    "compliance": {
+      "allGatesPassed": true,
+      "errorCount": 0,
+      "gates": [
+        {
+          "id": "G1",
+          "name": "未编号设备 (?)",
+          "passed": true,
+          "count": 0,
+          "detail": "全部已编号"
+        },
+        {
+          "id": "G2",
+          "name": "悬空中断点/断线",
+          "passed": true,
+          "count": 0,
+          "detail": "端点完整"
+        },
+        {
+          "id": "G3",
+          "name": "设备位号唯一性",
+          "passed": true,
+          "count": 0,
+          "detail": "唯一无重复"
+        },
+        {
+          "id": "G4",
+          "name": "线圈/触点未接引脚",
+          "passed": true,
+          "count": 0,
+          "detail": "线圈回路闭合"
+        },
+        {
+          "id": "G5",
+          "name": "红线禁用项校验",
+          "passed": true,
+          "count": 0,
+          "detail": "通过红线安检"
+        }
+      ]
+    }
+  }
+}

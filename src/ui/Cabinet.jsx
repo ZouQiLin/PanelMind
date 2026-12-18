@@ -1,11 +1,112 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { paint } from "./face";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { getPaintedCanvas, paintCacheKey } from "./face";
 import { sizes } from "../core/model";
 import { real, depth, checkDoorCollision } from "../engine/route";
+import { analyzeDoorSwingCollision } from "../engine/auto";
+
+const FRONT_TEX_CACHE = new Map();
+const FRONT_TEX_LIMIT = 240;
+function getSharedFrontMaterial(o) {
+  const key = paintCacheKey(o, 512);
+  let entry = FRONT_TEX_CACHE.get(key);
+  if (entry) {
+    FRONT_TEX_CACHE.delete(key);
+    FRONT_TEX_CACHE.set(key, entry);
+    return entry.mat;
+  }
+  const cv = getPaintedCanvas(o, 512);
+  const map = new T.CanvasTexture(cv);
+  map.colorSpace = T.SRGBColorSpace;
+  map.anisotropy = 4;
+  map.userData.shared = true;
+  const mat = new T.MeshBasicMaterial({
+    map,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  mat.userData.shared = true;
+  entry = { map, mat };
+  if (FRONT_TEX_CACHE.size >= FRONT_TEX_LIMIT) {
+    const oldest = FRONT_TEX_CACHE.entries().next().value;
+    if (oldest) {
+      FRONT_TEX_CACHE.delete(oldest[0]);
+      oldest[1].map.dispose();
+      oldest[1].mat.dispose();
+    }
+  }
+  FRONT_TEX_CACHE.set(key, entry);
+  return mat;
+}
+
+const WIRE_TAG_MAT_CACHE = new Map();
+const WIRE_TAG_LIMIT = 360;
+function getSharedWireTagMaterial(text, accentColor) {
+  const label = String(text).slice(0, 7);
+  const col = accentColor || "#334155";
+  const key = `${label}|${col}`;
+  let mat = WIRE_TAG_MAT_CACHE.get(key);
+  if (mat) {
+    WIRE_TAG_MAT_CACHE.delete(key);
+    WIRE_TAG_MAT_CACHE.set(key, mat);
+    return mat;
+  }
+  const cv = document.createElement("canvas");
+  cv.width = 128;
+  cv.height = 48;
+  const c = cv.getContext("2d");
+  c.fillStyle = "#fffef2";
+  c.fillRect(2, 2, 124, 44);
+  c.strokeStyle = col;
+  c.lineWidth = 4;
+  c.strokeRect(2, 2, 124, 44);
+  c.fillStyle = "#111827";
+  c.font = "bold 26px Consolas, Arial, sans-serif";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillText(label, 64, 25);
+  const tex = new T.CanvasTexture(cv);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.userData.shared = true;
+  mat = new T.SpriteMaterial({ map: tex, depthTest: true });
+  mat.userData.shared = true;
+  if (WIRE_TAG_MAT_CACHE.size >= WIRE_TAG_LIMIT) {
+    const oldest = WIRE_TAG_MAT_CACHE.entries().next().value;
+    if (oldest) {
+      WIRE_TAG_MAT_CACHE.delete(oldest[0]);
+      oldest[1].map?.dispose();
+      oldest[1].dispose();
+    }
+  }
+  WIRE_TAG_MAT_CACHE.set(key, mat);
+  return mat;
+}
+
+let SHARED_EARTH_TEX = null;
+function getSharedEarthTex() {
+  if (SHARED_EARTH_TEX) return SHARED_EARTH_TEX;
+  const cv = document.createElement("canvas");
+  cv.width = 64;
+  cv.height = 8;
+  const c = cv.getContext("2d");
+  c.fillStyle = "#008545";
+  c.fillRect(0, 0, 64, 8);
+  c.fillStyle = "#ffdf30";
+  c.fillRect(0, 0, 32, 8);
+  const tex = new T.CanvasTexture(cv);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.wrapS = T.RepeatWrapping;
+  tex.repeat.x = 12;
+  tex.userData.shared = true;
+  SHARED_EARTH_TEX = tex;
+  return tex;
+}
 
 const cache = new Map();
 function loadBody(model, axes = "012") {
@@ -56,7 +157,8 @@ function clear(root) {
     if (o.geometry && !o.isSprite && !o.geometry.userData.shared) o.geometry.dispose();
     if (o.material) {
       for (const m of [o.material].flat()) {
-        m.map?.dispose();
+        if (m.userData?.shared) continue;
+        if (m.map && !m.map.userData?.shared) m.map.dispose();
         m.dispose();
       }
     }
@@ -65,26 +167,11 @@ function clear(root) {
 }
 
 function makeWireTag(text, accentColor) {
-  const cv = document.createElement("canvas");
-  cv.width = 128;
-  cv.height = 48;
-  const c = cv.getContext("2d");
-  c.fillStyle = "#fffef2";
-  c.fillRect(2, 2, 124, 44);
-  c.strokeStyle = accentColor || "#334155";
-  c.lineWidth = 4;
-  c.strokeRect(2, 2, 124, 44);
-  c.fillStyle = "#111827";
-  c.font = "bold 26px Consolas, Arial, sans-serif";
-  c.textAlign = "center";
-  c.textBaseline = "middle";
-  c.fillText(String(text).slice(0, 7), 64, 25);
-  const tex = new T.CanvasTexture(cv);
-  tex.colorSpace = T.SRGBColorSpace;
-  const mat = new T.SpriteMaterial({ map: tex, depthTest: true });
+  const mat = getSharedWireTagMaterial(text, accentColor);
   const sp = new T.Sprite(mat);
   sp.scale.set(14, 5.2, 1);
   sp.userData.cable = true;
+  sp.userData.noShadow = true;
   return sp;
 }
 
@@ -98,7 +185,7 @@ function meshColorFor(o) {
   return 0xd0d7dd;
 }
 
-function construct(p, routes, selected, draw, showCovers, initialLineId = null) {
+function construct(p, routes, selected, draw, showCovers, initialLineId = null, initialShowWireTags = false) {
   const root = new T.Group(),
     offsets = [],
     ductCovers = [],
@@ -106,6 +193,22 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
     H = p.height,
     D = p.depth;
   let disposed = false;
+  const matPool = new Map();
+  function getStdMat(color, metal = 0.22, rough = 0.52, extra = {}) {
+    const hasExtra = extra && (extra.transparent || extra.emissive || extra.opacity !== undefined || extra.uniqueMat);
+    if (hasExtra && extra.uniqueMat) {
+      const { uniqueMat, ...rest } = extra;
+      return new T.MeshStandardMaterial({ color, metalness: metal, roughness: rough, ...rest });
+    }
+    const key = `${color}|${metal}|${rough}|${extra?.transparent ? 1 : 0}|${extra?.opacity ?? 1}|${extra?.emissive ?? 0}`;
+    let m = matPool.get(key);
+    if (!m) {
+      m = new T.MeshStandardMaterial({ color, metalness: metal, roughness: rough, ...extra });
+      m.userData.shared = true;
+      matPool.set(key, m);
+    }
+    return m;
+  }
 
   const group = (base, x, y, z, dx = 0, dy = 0, dz = 0) => {
     const g = new T.Group();
@@ -116,10 +219,7 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
   };
 
   function solid(base, geom, x, y, z, color, metal = 0.22, rough = 0.52, extra = {}) {
-    const m = new T.Mesh(
-      geom,
-      new T.MeshStandardMaterial({ color, metalness: metal, roughness: rough, ...extra }),
-    );
+    const m = new T.Mesh(geom, getStdMat(color, metal, rough, extra));
     base.add(m);
     m.position.set(x, y, z);
     return m;
@@ -149,6 +249,7 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
     cabinetLight: true,
     coolingFan: true,
     groundingBar: true,
+    doorGround: true,
     ...(p.accessories || {}),
   };
 
@@ -333,6 +434,34 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
     collisionKeys.add(c.doorKey);
     collisionKeys.add(c.plateKey);
   }
+  const swingResult = analyzeDoorSwingCollision(p);
+  for (const k of swingResult.collisionKeys) collisionKeys.add(k);
+
+  // Default Cabinet-to-Door PE earthing bonding strap (柜体与柜门保护接地跨接线)
+  let updateDoorGround = null;
+  if (acc.doorGround !== false && H >= 300) {
+    const gndY = -H * 0.36;
+    const bodyGndPos = new T.Vector3(-W / 2 + 16, gndY, D / 2 - 14);
+    const doorGndLocal = new T.Vector3(22, H * 0.86 * -1, -9);
+    const bStud = solid(root, new T.CylinderGeometry(3.2, 3.2, 7, 12), bodyGndPos.x, bodyGndPos.y, bodyGndPos.z, 0xd97706, 0.85, 0.25);
+    bStud.rotation.x = Math.PI / 2;
+    const dStud = solid(bases[1], new T.CylinderGeometry(3.2, 3.2, 6, 12), doorGndLocal.x, doorGndLocal.y, doorGndLocal.z, 0xd97706, 0.85, 0.25);
+    dStud.rotation.x = Math.PI / 2;
+    const doorGroundMesh = solid(root, new T.BufferGeometry(), 0, 0, 0, 0xffffff, 0.1, 0.45, { uniqueMat: true });
+    doorGroundMesh.material.map = getSharedEarthTex();
+    doorGroundMesh.userData.noShadow = true;
+    updateDoorGround = () => {
+      const dW = bases[1].localToWorld(doorGndLocal.clone());
+      const midPt = new T.Vector3(
+        Math.max(-W / 2 + 12, (bodyGndPos.x + dW.x) * 0.5 + 8),
+        (bodyGndPos.y + dW.y) * 0.5 - 12,
+        Math.min(D / 2 + 4, (bodyGndPos.z + dW.z) * 0.5 - 5),
+      );
+      const gCurve = new T.CatmullRomCurve3([bodyGndPos.clone(), midPt, dW]);
+      doorGroundMesh.geometry.dispose();
+      doorGroundMesh.geometry = new T.TubeGeometry(gCurve, 22, 2.2, 8, false);
+    };
+  }
 
   // Cross-door corrugated conduit near left hinge if any cross-door wires exist
   let flexCables = [];
@@ -410,17 +539,43 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
         }
       }
       if (!duct) {
-        // Stamped oblong mounting slots along rail center
-        for (let x = -len / 2 + 16; x < len / 2 - 14; x += 24)
-          box(g, x, 0, -d / 2 + 2.5, 12, 4.5, 1, 0x4b5563, 0, 0.3, 0.6);
+        // Stamped oblong mounting slots along rail center (single InstancedMesh)
+        const slotXs = [];
+        for (let x = -len / 2 + 16; x < len / 2 - 14; x += 24) slotXs.push(x);
+        if (slotXs.length) {
+          const slots = new T.InstancedMesh(
+            new T.BoxGeometry(12, 4.5, 1),
+            getStdMat(0x4b5563, 0.3, 0.6),
+            slotXs.length,
+          );
+          const mtx = new T.Matrix4();
+          for (let si = 0; si < slotXs.length; si++) {
+            mtx.makeTranslation(slotXs[si], 0, -d / 2 + 2.5);
+            slots.setMatrixAt(si, mtx);
+          }
+          g.add(slots);
+        }
         // Black industrial end-stop clamps at both ends
         for (const sx of [-len / 2 + 4, len / 2 - 4]) {
           box(g, sx, 0, d * 0.5 + 3, 6.5, th + 3, 10, 0x1f262c, 0.8, 0.1, 0.65);
         }
       } else {
-        // Duct base mounting holes + snap-on cover
-        for (let x = -len / 2 + 20; x < len / 2 - 16; x += 50)
-          box(g, x, 0, -d / 2 + 2.5, 9, 4, 0.8, 0x334155);
+        // Duct base mounting holes (single InstancedMesh) + snap-on cover
+        const holeXs = [];
+        for (let x = -len / 2 + 20; x < len / 2 - 16; x += 50) holeXs.push(x);
+        if (holeXs.length) {
+          const holes = new T.InstancedMesh(
+            new T.BoxGeometry(9, 4, 0.8),
+            getStdMat(0x334155, 0.2, 0.52),
+            holeXs.length,
+          );
+          const mtx = new T.Matrix4();
+          for (let hi = 0; hi < holeXs.length; hi++) {
+            mtx.makeTranslation(holeXs[hi], 0, -d / 2 + 2.5);
+            holes.setMatrixAt(hi, mtx);
+          }
+          g.add(holes);
+        }
         const cov = box(g, 0, 0, d / 2 + 0.8, len, th + 1.2, 2.0, 0xa2b2c2, 0.5, 0.08, 0.45);
         cov.visible = !!showCovers;
         ductCovers.push(cov);
@@ -489,45 +644,35 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
       const npCol = npColMap[st] ?? 0x1a2026;
       const isMetal = st === "silver" || st === "stainless" || st === "gold";
       box(g, 0, 0, 0, w, h, 2, npCol, 0.6, isMetal ? 0.72 : 0.25, isMetal ? 0.3 : 0.38);
-      const cv = document.createElement("canvas");
-      paint(cv, o);
-      const map = new T.CanvasTexture(cv);
-      map.colorSpace = T.SRGBColorSpace;
       const front = new T.Mesh(
         new T.PlaneGeometry(w, h),
-        new T.MeshBasicMaterial({ map }),
+        getSharedFrontMaterial(o),
       );
       front.position.z = 1.15;
+      front.userData.noShadow = true;
       g.add(front);
     } else if (o.cat === "HMI触摸屏") {
       // Door cutout flush bezel + rear chassis behind door
       g.position.z = 3;
       box(g, 0, 0, 0, w, h, 7, 0x363e45, 2, 0.45, 0.38);
       box(g, 0, 0, -d / 2 - 2, w - 24, h - 24, d, 0x262c31, 1, 0.3, 0.5);
-      const cv = document.createElement("canvas");
-      paint(cv, o);
-      const map = new T.CanvasTexture(cv);
-      map.colorSpace = T.SRGBColorSpace;
-      map.anisotropy = 4;
       const front = new T.Mesh(
         new T.PlaneGeometry(w - 2, h - 2),
-        new T.MeshBasicMaterial({ map }),
+        getSharedFrontMaterial(o),
       );
       front.position.z = 3.7;
+      front.userData.noShadow = true;
       g.add(front);
     } else if (o.cat === "散热温控" && w >= 100) {
       g.position.z = 5;
       box(g, 0, 0, 0, w, h, 10, 0xd8dee3, 3, 0.15, 0.5);
       box(g, 0, 0, -d / 2, w - 22, h - 22, d - 6, 0x2a3137, 1);
-      const cv = document.createElement("canvas");
-      paint(cv, o);
-      const map = new T.CanvasTexture(cv);
-      map.colorSpace = T.SRGBColorSpace;
       const front = new T.Mesh(
         new T.PlaneGeometry(w - 2, h - 2),
-        new T.MeshBasicMaterial({ map }),
+        getSharedFrontMaterial(o),
       );
       front.position.z = 5.2;
+      front.userData.noShadow = true;
       g.add(front);
     } else if (o.kind === "terminal" || o.cat === "端子") {
       const tm = o.terminalMeta || null;
@@ -542,16 +687,12 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
       box(g, bodyCenterX, 0, d * 0.24, bodyW, h * 0.62, d * 0.52, mainCol, 0.6, 0.1, 0.52);
 
       // Front CanvasTexture (individual terminal blocks, push-in/screw, marker labels)
-      const cv = document.createElement("canvas");
-      paint(cv, o);
-      const map = new T.CanvasTexture(cv);
-      map.colorSpace = T.SRGBColorSpace;
-      map.anisotropy = 4;
       const front = new T.Mesh(
         new T.PlaneGeometry(w, h),
-        new T.MeshBasicMaterial({ map, polygonOffset: true, polygonOffsetFactor: -2 }),
+        getSharedFrontMaterial(o),
       );
       front.position.z = d / 2 + 0.4;
+      front.userData.noShadow = true;
       g.add(front);
 
       // EW35 heavy-duty end-stop clamps
@@ -569,6 +710,17 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
       if (coverW > 0.5) {
         const covX = -w / 2 + leftClampW + bodyW + coverW / 2;
         box(g, covX, 0, 0, coverW, h * 0.98, d + 0.6, 0x64748b, 0.3, 0.12, 0.58);
+      }
+      // Physical FBS red jumper bars across adjacent terminal blocks
+      const bridges = Array.isArray(tm?.bridges) ? tm.bridges : [];
+      if (bridges.length) {
+        const count = tm?.count || Math.max(1, Math.round((o.pins?.length || 2) / 2));
+        const pitch = bodyW / count;
+        for (const bi of bridges) {
+          if (bi < 0 || bi >= count - 1) continue;
+          const bx = -w / 2 + leftClampW + (bi + 1) * pitch;
+          box(g, bx, h * 0.24, d * 0.51, pitch + 1.8, 3.2, 5.2, 0xdc2626, 0.4, 0.2, 0.45);
+        }
       }
       // KLM group marker holder on left clamp
       if (tm?.markerHolder !== false && leftClampW >= 6) {
@@ -608,39 +760,28 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
         drive = ["变频器", "软启动器", "伺服步进"].includes(o.cat),
         busbar = o.cat === "汇流排";
 
-      const body = box(
+      const body = solid(
         g,
+        new RoundedBoxGeometry(w, h, d, 1, 1.2),
         0,
         0,
         0,
-        w,
-        h,
-        d,
         meshColorFor(o),
-        1.2,
         psu || busbar ? 0.55 : 0.2,
         psu || busbar ? 0.35 : 0.52,
+        { uniqueMat: true },
       );
 
       const approxGroup = new T.Group();
       g.add(approxGroup);
 
-      const cv = document.createElement("canvas");
-      paint(cv, o);
-      const map = new T.CanvasTexture(cv);
-      map.colorSpace = T.SRGBColorSpace;
-      map.anisotropy = 4;
       const native = /^cad[a-f0-9]{12}$/.test(o.mesh);
       const front = new T.Mesh(
         new T.PlaneGeometry(w, h),
-        new T.MeshBasicMaterial({
-          map,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
+        getSharedFrontMaterial(o),
       );
       front.position.z = native ? d * 0.42 : d / 2 + 0.35;
+      front.userData.noShadow = true;
       g.add(front);
 
       if (native || /^6ES7288-[A-Z0-9]+-[A-Z0-9]+$/.test(o.model)) {
@@ -725,70 +866,113 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
             return;
           }
           t.colorSpace = T.SRGBColorSpace;
-          map.dispose();
-          front.material.map = t;
+          front.material = new T.MeshBasicMaterial({ map: t });
           draw();
         });
+      if (o.cat === "接触器" && o.auxModule && o.auxModule !== "none") {
+        const auxW = w * 0.86;
+        const auxH = h * 0.46;
+        const auxD = 24;
+        const auxZ = d / 2 + auxD / 2;
+        box(g, 0, 0, auxZ, auxW, auxH, auxD, 0xd8dee4, 0.8, 0.15, 0.52);
+        box(g, 0, auxH * 0.34, auxZ + 1, auxW - 2, auxH * 0.24, auxD - 2, 0x1e2429, 0.5);
+        box(g, 0, -auxH * 0.34, auxZ + 1, auxW - 2, auxH * 0.24, auxD - 2, 0x1e2429, 0.5);
+        const acv = document.createElement("canvas");
+        acv.width = 160;
+        acv.height = 64;
+        const ac = acv.getContext("2d");
+        ac.fillStyle = "#009e4d";
+        ac.fillRect(0, 0, 160, 64);
+        ac.fillStyle = "#ffffff";
+        ac.font = "bold 28px Arial, sans-serif";
+        ac.textAlign = "center";
+        ac.fillText(o.auxModule, 80, 42);
+        const amap = new T.CanvasTexture(acv);
+        amap.colorSpace = T.SRGBColorSpace;
+        const auxLbl = new T.Mesh(
+          new T.PlaneGeometry(auxW * 0.82, auxH * 0.24),
+          new T.MeshBasicMaterial({ map: amap }),
+        );
+        auxLbl.position.set(0, 0, d / 2 + auxD + 0.4);
+        g.add(auxLbl);
+      }
     }
 
     if (collisionKeys.has(o.key)) {
       const edges = new T.EdgesGeometry(new T.BoxGeometry(w + 3, h + 3, d + 3));
-      g.add(
-        new T.LineSegments(edges, new T.LineBasicMaterial({ color: 0xef4444 })),
-      );
-    } else if (selected === o.key) {
-      const edges = new T.EdgesGeometry(new T.BoxGeometry(w + 1, h + 1, d + 1));
-      g.add(
-        new T.LineSegments(edges, new T.LineBasicMaterial({ color: 0x00beac })),
-      );
+      const colBox = new T.LineSegments(edges, new T.LineBasicMaterial({ color: 0xef4444 }));
+      colBox.userData.noShadow = true;
+      g.add(colBox);
     }
   }
 
+  const selectionBox = new T.LineSegments(
+    new T.EdgesGeometry(new T.BoxGeometry(1, 1, 1)),
+    new T.LineBasicMaterial({ color: 0x00beac }),
+  );
+  selectionBox.userData.noShadow = true;
+  selectionBox.visible = false;
+  function setSelected(id) {
+    const g = id ? groups.get(id) : null;
+    const item = id ? current.items.find((x) => x.key === id) : null;
+    if (!g || !item || collisionKeys.has(id)) {
+      selectionBox.visible = false;
+      return;
+    }
+    const d = item.face === 1 && !real(item) ? Math.min(24, depth(item)) : depth(item);
+    selectionBox.scale.set(item.w + 1, item.h + 1, d + 1);
+    g.add(selectionBox);
+    selectionBox.visible = true;
+  }
+
   let cables = [];
-  function makeCables(routes) {
+  let activeLineId = initialLineId;
+  let showAllWireTags = initialShowWireTags;
+  let lastRoutes = routes;
+  let current = p;
+  let explosion = -1;
+  const initial = p;
+  setSelected(selected);
+
+  function makeCables(nextRoutes) {
+    lastRoutes = nextRoutes;
     cables = [];
     flexCables = [];
     for (const g of [...bases, root])
       for (const child of [...g.children])
         if (child.userData.cable) {
           if (!child.isSprite && child.geometry) child.geometry.dispose();
-          child.material?.map?.dispose();
-          child.material?.dispose();
+          if (child.material && !child.material.userData?.shared) {
+            if (child.material.map && !child.material.map.userData?.shared) child.material.map.dispose();
+            child.material.dispose();
+          }
           g.remove(child);
         }
 
-    // Cross-door body clamp, door-side clamp & corrugated spiral wrap sleeve (固定座 + 缠绕管)
-    const crossRoutes = routes.filter((r) => r.crossDoor && r.path);
-    if (crossRoutes.length) {
-      const avgDy =
-        crossRoutes.reduce((sum, r) => {
-          const itemA = p.items.find((i) => i.key === r.l.a.key);
-          const itemB = p.items.find((i) => i.key === r.l.b.key);
-          const doorIsA = itemA?.face === 1;
-          const doorItem = doorIsA ? itemA : itemB;
-          const doorPinIdx = doorIsA ? r.l.a.i : r.l.b.i;
-          const pin = doorItem?.pins?.[doorPinIdx] || ["", 0, (doorItem?.h || 20) / 2];
-          const dy = r.doorPath?.[0]?.[1] != null ? -r.doorPath[0][1] : -(doorItem.y + doorItem.h - pin[2]);
-          return sum + dy;
-        }, 0) / crossRoutes.length;
-      const clampRootY = Math.max(-H / 2 + 60, Math.min(H / 2 - 60, H / 2 + avgDy));
-      const bodyClampPos = new T.Vector3(-W / 2 + 20, clampRootY, D / 2 - 28);
+    const byKey = new Map(current.items.map((i) => [i.key, i]));
 
-      // Body-side nylon saddle clamp mounted inside left frame
-      const bClamp = box(root, bodyClampPos.x - 3, bodyClampPos.y, bodyClampPos.z, 12, 24, 16, 0x1e242a, 1.5, 0.15, 0.6);
+    // Cross-door single-point body clamp, door-side clamp & protective sleeve
+    const crossRoutes = nextRoutes.filter((r) => r.crossDoor && r.path);
+    let unifiedAvgDy = -Math.round((current.h || 500) * 0.55);
+    let unifiedBodyClamp = new T.Vector3(-W / 2 + 20, H / 2 + unifiedAvgDy, D / 2 - 28);
+    if (crossRoutes.length) {
+      const hingeY = crossRoutes[0].hingeY ?? Math.round((current.h || 500) * 0.55);
+      unifiedAvgDy = -hingeY;
+      const clampRootY = Math.max(-H / 2 + 60, Math.min(H / 2 - 60, H / 2 + unifiedAvgDy));
+      unifiedBodyClamp = new T.Vector3(-W / 2 + 20, clampRootY, D / 2 - 28);
+
+      const bClamp = box(root, unifiedBodyClamp.x - 3, unifiedBodyClamp.y, unifiedBodyClamp.z, 12, 24, 16, 0x1e242a, 1.5, 0.15, 0.6);
       bClamp.userData.cable = true;
-      const bStrap = box(root, bodyClampPos.x + 3, bodyClampPos.y, bodyClampPos.z, 4, 20, 18, 0x94a3b8, 0.5, 0.65, 0.3);
+      const bStrap = box(root, unifiedBodyClamp.x + 3, unifiedBodyClamp.y, unifiedBodyClamp.z, 4, 20, 18, 0x94a3b8, 0.5, 0.65, 0.3);
       bStrap.userData.cable = true;
 
-      // Door-side nylon saddle clamp & vertical tie mounts along inner door hinge edge
-      const dClamp = box(bases[1], 26, avgDy, -11, 14, 24, 12, 0x1e242a, 1.5, 0.15, 0.6);
+      const dClamp = box(bases[1], 26, unifiedAvgDy, -11, 14, 24, 12, 0x1e242a, 1.5, 0.15, 0.6);
       dClamp.userData.cable = true;
       for (let ty = -H * 0.35; ty <= H * 0.35; ty += 70) {
         const tie = box(bases[1], 26, -H / 2 + ty, -9, 10, 10, 5, 0x1e242a, 0.8);
         tie.userData.cable = true;
       }
 
-      // Black ribbed corrugated conduit / spiral wrap sleeve between body clamp and door clamp
       const scv = document.createElement("canvas");
       scv.width = 64;
       scv.height = 8;
@@ -801,78 +985,137 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
       stex.colorSpace = T.SRGBColorSpace;
       stex.wrapS = T.RepeatWrapping;
       stex.repeat.x = 18;
-      const sleeveMesh = solid(root, new T.BufferGeometry(), 0, 0, 0, 0xffffff, 0.05, 0.55);
+      const sleeveMesh = solid(root, new T.BufferGeometry(), 0, 0, 0, 0xffffff, 0.05, 0.55, { uniqueMat: true });
       sleeveMesh.material.map = stex;
       sleeveMesh.userData.cable = true;
+      sleeveMesh.userData.noShadow = true;
 
       flexCables.push(() => {
-        root.updateMatrixWorld(true);
-        const dClampWorld = bases[1].localToWorld(new T.Vector3(26, avgDy, -11));
-        const bendX = Math.max(-W / 2 + 16, (bodyClampPos.x + dClampWorld.x) * 0.5 + 10);
-        const bendZ = Math.min(D / 2 + 2, (bodyClampPos.z + dClampWorld.z) * 0.5 - 6);
-        const innerBend = new T.Vector3(bendX, (bodyClampPos.y + dClampWorld.y) * 0.5, bendZ);
-        const sCurve = new T.CatmullRomCurve3([bodyClampPos.clone(), innerBend, dClampWorld]);
+        const dClampWorld = bases[1].localToWorld(new T.Vector3(26, unifiedAvgDy, -11));
+        const bendX = Math.max(-W / 2 + 16, (unifiedBodyClamp.x + dClampWorld.x) * 0.5 + 10);
+        const bendZ = Math.min(D / 2 + 2, (unifiedBodyClamp.z + dClampWorld.z) * 0.5 - 6);
+        const innerBend = new T.Vector3(bendX, (unifiedBodyClamp.y + dClampWorld.y) * 0.5, bendZ);
+        const sCurve = new T.CatmullRomCurve3([unifiedBodyClamp.clone(), innerBend, dClampWorld]);
         sleeveMesh.geometry.dispose();
-        sleeveMesh.geometry = new T.TubeGeometry(sCurve, 26, 5.8, 10, false);
+        sleeveMesh.geometry = new T.TubeGeometry(sCurve, 22, 5.8, 8, false);
       });
     }
 
-    const hasFocusLine = Boolean(activeLineId && routes.some((rt) => rt.l.id === activeLineId));
-    routes.forEach((r, idx) => {
-      if (!r.path) return;
-      const itemA = p.items.find((i) => i.key === r.l.a.key);
-      const itemB = p.items.find((i) => i.key === r.l.b.key);
-      const a = groups.get(r.l.a.key),
-        b = groups.get(r.l.b.key);
-      const isMatch = Boolean(activeLineId && r.l.id === activeLineId);
-      const makeTube = (parent) => {
-        const t = solid(parent, new T.BufferGeometry(), 0, 0, 0, r.color, 0.05, 0.48);
-        if (r.l.role === "earth") {
-          const cv = document.createElement("canvas");
-          cv.width = 64;
-          cv.height = 8;
-          const c = cv.getContext("2d");
-          c.fillStyle = "#008545";
-          c.fillRect(0, 0, 64, 8);
-          c.fillStyle = "#ffdf30";
-          c.fillRect(0, 0, 32, 8);
-          const tex = new T.CanvasTexture(cv);
-          tex.colorSpace = T.SRGBColorSpace;
-          tex.wrapS = T.RepeatWrapping;
-          tex.repeat.x = Math.max(1, r.length / 13);
-          t.material.color.set(0xffffff);
-          t.material.map = tex;
-        }
-        if (isMatch) {
-          t.material.emissive = new T.Color(0xffb703);
-          t.material.emissiveIntensity = 0.85;
-        } else if (hasFocusLine) {
-          t.material.transparent = true;
-          t.material.opacity = 0.28;
-        }
-        t.userData.cable = true;
-        return t;
-      };
+    const focusRoute = activeLineId ? nextRoutes.find((rt) => rt.l.id === activeLineId) : null;
+    const hasFocusLine = Boolean(focusRoute);
+    const focusWireNo = focusRoute?.l?.wireNo || null;
+    const dense = nextRoutes.length > 80;
+    const radialSegs = dense ? 5 : 7;
+    const segMult = dense ? 4 : 7;
+    const segCap = dense ? 40 : 64;
+    const renderAllTags = showAllWireTags || nextRoutes.length <= 60;
 
-      const tube = makeTube(bases[r.face]);
+    const makeTubeMesh = (parent, color, role, isMatch, dimmed, lengthHint = 100) => {
+      const mat = new T.MeshStandardMaterial({
+        color: role === "earth" ? 0xffffff : color,
+        metalness: 0.05,
+        roughness: 0.48,
+      });
+      if (role === "earth") {
+        const tex = getSharedEarthTex().clone();
+        tex.needsUpdate = true;
+        tex.repeat.x = Math.max(1, lengthHint / 13);
+        mat.map = tex;
+      }
+      if (isMatch) {
+        mat.emissive = new T.Color(0xffb703);
+        mat.emissiveIntensity = 0.85;
+      } else if (dimmed) {
+        mat.transparent = true;
+        mat.opacity = 0.28;
+      }
+      const m = new T.Mesh(new T.BufferGeometry(), mat);
+      m.userData.cable = true;
+      m.userData.noShadow = true;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      parent.add(m);
+      return m;
+    };
+
+    const staticWireSpecs = [];
+    const mergedMeshes = [];
+
+    nextRoutes.forEach((r, idx) => {
+      if (!r.path) return;
+      const itemA = byKey.get(r.l.a.key);
+      const itemB = byKey.get(r.l.b.key);
+      const b = groups.get(r.l.b.key);
+      const isMatch = Boolean(activeLineId && r.l.id === activeLineId);
+      const isSameNet = Boolean(!isMatch && focusWireNo && r.l.wireNo === focusWireNo);
+      const dimmed = hasFocusLine && !isMatch && !isSameNet;
+
       let wireRadius = ["power", "redL", "l1", "l2", "l3"].includes(r.l.role) ? 2.0 : 1.35;
       if (isMatch) wireRadius *= 1.55;
       const layerZ = r.face === 1 ? -14 - (idx % 3) * 2 : 14 + (idx % 4) * 3.2;
 
-      const doorTube = r.crossDoor ? makeTube(bases[1]) : null;
-      const flexTube = r.crossDoor ? makeTube(root) : null;
+      const doorTube = r.crossDoor ? makeTubeMesh(bases[1], r.color, r.l.role, isMatch, dimmed, r.length) : null;
+      const flexTube = r.crossDoor ? makeTubeMesh(root, r.color, r.l.role, isMatch, dimmed, r.length) : null;
       const wireLbl = r.l.wireNo || "";
-      const tagA = wireLbl ? makeWireTag(wireLbl, r.color) : null;
-      const tagB = wireLbl && !r.crossDoor ? makeWireTag(wireLbl, r.color) : null;
+      const shouldTag = Boolean(wireLbl && (renderAllTags || isMatch || isSameNet));
+      const tagA = shouldTag ? makeWireTag(wireLbl, r.color) : null;
+      const tagB = shouldTag && !r.crossDoor ? makeWireTag(wireLbl, r.color) : null;
       if (tagA) bases[r.face].add(tagA);
       if (tagB) bases[r.face].add(tagB);
 
-      cables.push(() => {
-        const terminalZ = (g, ref) => {
-          const obj = p.items.find((i) => i.key === ref.key);
-          const z = obj.pins[ref.i][4];
-          return g.position.z - depth(obj) / 2 + (z > 0 ? z : depth(obj) + 2);
-        };
+      staticWireSpecs.push({
+        r,
+        itemA,
+        itemB,
+        b,
+        isMatch,
+        dimmed,
+        wireRadius,
+        layerZ,
+        doorTube,
+        tagA,
+        tagB,
+      });
+
+      if (r.crossDoor && flexTube) {
+        const plateEnd = r.path[r.path.length - 1];
+        const coreOffY = ((idx % 5) - 2) * 0.55;
+        flexCables.push(() => {
+          const pLocal = new T.Vector3(plateEnd[0], -plateEnd[1], layerZ + W * 0.14 * explosion);
+          const dLocal = new T.Vector3(26, unifiedAvgDy, -11);
+          const pWorld = bases[0].localToWorld(pLocal.clone());
+          const dWorld = bases[1].localToWorld(dLocal.clone());
+          const bPt = unifiedBodyClamp.clone().add(new T.Vector3(0, coreOffY, 0));
+          const bendX = Math.max(-W / 2 + 16, (bPt.x + dWorld.x) * 0.5 + 10);
+          const bendZ = Math.min(D / 2 + 2, (bPt.z + dWorld.z) * 0.5 - 6);
+          const innerBend = new T.Vector3(bendX, (bPt.y + dWorld.y) * 0.5, bendZ);
+          const curve = new T.CatmullRomCurve3([pWorld, bPt, innerBend, dWorld]);
+          flexTube.geometry.dispose();
+          flexTube.geometry = new T.TubeGeometry(curve, 22, wireRadius, radialSegs, false);
+        });
+      }
+    });
+
+    cables.push(() => {
+      for (const mm of mergedMeshes) {
+        mm.geometry?.dispose();
+        if (mm.material && !mm.material.userData?.shared) {
+          if (mm.material.map && !mm.material.map.userData?.shared) mm.material.map.dispose();
+          mm.material.dispose();
+        }
+        mm.parent?.remove(mm);
+      }
+      mergedMeshes.length = 0;
+
+      const buckets = new Map();
+      const terminalZ = (g, ref) => {
+        const obj = byKey.get(ref.key);
+        const z = obj.pins[ref.i][4];
+        return g.position.z - depth(obj) / 2 + (z > 0 ? z : depth(obj) + 2);
+      };
+
+      for (const sp of staticWireSpecs) {
+        const { r, itemA, itemB, b, isMatch, dimmed, wireRadius, layerZ, doorTube, tagA, tagB } = sp;
         const pts = r.path.map(([x, y], i) => {
           let z = layerZ + W * 0.14 * explosion;
           if (i === 0) {
@@ -915,15 +1158,22 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
           path.add(new T.QuadraticBezierCurve3(before, pt, after));
           prev = after;
         }
-        tube.geometry.dispose();
-        if (path.curves.length)
-          tube.geometry = new T.TubeGeometry(
+        if (path.curves.length) {
+          const tGeo = new T.TubeGeometry(
             path,
-            pts.length * 10,
+            Math.min(segCap, Math.max(10, pts.length * segMult)),
             wireRadius,
-            8,
+            radialSegs,
             false,
           );
+          const bKey = `${r.face}|${r.color}|${r.l.role === "earth" ? 1 : 0}|${isMatch ? 1 : 0}|${dimmed ? 1 : 0}`;
+          let bucket = buckets.get(bKey);
+          if (!bucket) {
+            bucket = { face: r.face, color: r.color, role: r.l.role, isMatch, dimmed, lengthHint: r.length, geos: [] };
+            buckets.set(bKey, bucket);
+          }
+          bucket.geos.push(tGeo);
+        }
         if (tagA && pts.length >= 2) {
           tagA.position.copy(pts[0]).lerp(pts[1], 0.55);
           tagA.position.z += 5;
@@ -978,48 +1228,62 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
           }
           doorTube.geometry.dispose();
           if (dCurve.curves.length)
-            doorTube.geometry = new T.TubeGeometry(dCurve, 44, wireRadius, 8, false);
+            doorTube.geometry = new T.TubeGeometry(dCurve, 28, wireRadius, radialSegs, false);
         }
-      });
+      }
 
-      if (r.crossDoor && flexTube) {
-        const doorIsA = itemA.face === 1;
-        const doorItem = doorIsA ? itemA : itemB;
-        const doorPinIdx = doorIsA ? r.l.a.i : r.l.b.i;
-        const pin = doorItem.pins[doorPinIdx];
-        const dy = r.doorPath?.[0]?.[1] != null ? -r.doorPath[0][1] : -(doorItem.y + doorItem.h - pin[2]);
-        const plateEnd = r.path[r.path.length - 1];
-        flexCables.push(() => {
-          root.updateMatrixWorld(true);
-          const pLocal = new T.Vector3(plateEnd[0], -plateEnd[1], layerZ + W * 0.14 * explosion);
-          const dLocal = new T.Vector3(26, dy, -11);
-          const pWorld = bases[0].localToWorld(pLocal.clone());
-          const dWorld = bases[1].localToWorld(dLocal.clone());
-          const clampRootY = Math.max(-H / 2 + 60, Math.min(H / 2 - 60, (pWorld.y + dWorld.y) * 0.5));
-          const bodyClampPos = new T.Vector3(-W / 2 + 20, clampRootY, D / 2 - 28);
-          const bendX = Math.max(-W / 2 + 16, (bodyClampPos.x + dWorld.x) * 0.5 + 10);
-          const bendZ = Math.min(D / 2 + 2, (bodyClampPos.z + dWorld.z) * 0.5 - 6);
-          const innerBend = new T.Vector3(bendX, (bodyClampPos.y + dWorld.y) * 0.5, bendZ);
-          const curve = new T.CatmullRomCurve3([pWorld, bodyClampPos, innerBend, dWorld]);
-          flexTube.geometry.dispose();
-          flexTube.geometry = new T.TubeGeometry(curve, 28, wireRadius, 8, false);
-        });
+      for (const bucket of buckets.values()) {
+        if (!bucket.geos.length) continue;
+        const merged = bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
+        if (merged) {
+          if (bucket.geos.length > 1) {
+            for (const g of bucket.geos) g.dispose();
+          }
+          const mat = new T.MeshStandardMaterial({
+            color: bucket.role === "earth" ? 0xffffff : bucket.color,
+            metalness: 0.05,
+            roughness: 0.48,
+          });
+          if (bucket.role === "earth") {
+            const tex = getSharedEarthTex().clone();
+            tex.needsUpdate = true;
+            tex.repeat.x = Math.max(1, bucket.lengthHint / 13);
+            mat.map = tex;
+          }
+          if (bucket.isMatch) {
+            mat.emissive = new T.Color(0xffb703);
+            mat.emissiveIntensity = 0.85;
+          } else if (bucket.dimmed) {
+            mat.transparent = true;
+            mat.opacity = 0.28;
+          }
+          const mesh = new T.Mesh(merged, mat);
+          mesh.userData.cable = true;
+          mesh.userData.noShadow = true;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          bases[bucket.face].add(mesh);
+          mergedMeshes.push(mesh);
+        } else {
+          for (const g of bucket.geos) {
+            const m = makeTubeMesh(bases[bucket.face], bucket.color, bucket.role, bucket.isMatch, bucket.dimmed, bucket.lengthHint);
+            m.geometry.dispose();
+            m.geometry = g;
+            mergedMeshes.push(m);
+          }
+        }
       }
     });
   }
-  let activeLineId = initialLineId;
+
   makeCables(routes);
-  let explosion = -1;
-  const initial = p;
-  let current = p;
   return {
     root,
     setCovers(v) {
       for (const c of ductCovers) c.visible = !!v;
     },
-    sync(q, paths, id, lineId = null) {
+    sync(q, paths, id, lineId = null, nextShowTags = false) {
       if (
-        id !== selected ||
         JSON.stringify(q.accessories || {}) !== JSON.stringify(initial.accessories || {}) ||
         ["width", "height", "depth", "w", "h"].some(
           (k) => q[k] !== initial[k],
@@ -1027,21 +1291,32 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
         q.items.length !== current.items.length
       )
         return false;
+      let posChanged = false;
       for (let i = 0; i < q.items.length; i++) {
         const x = q.items[i],
           y = current.items[i];
         if (x === y) continue;
         if (
-          ["key", "model", "face", "w", "h", "d", "kind", "pins", "pic"].some(
+          ["key", "model", "face", "w", "h", "d", "kind", "pins", "pic", "auxModule"].some(
             (k) => x[k] !== y[k],
           )
         )
           return false;
+        if (x.x !== y.x || x.y !== y.y) posChanged = true;
       }
       current = q;
-      activeLineId = lineId;
-      makeCables(paths);
-      explosion = -1;
+      setSelected(id);
+      const cablesNeedRebuild =
+        posChanged ||
+        paths !== lastRoutes ||
+        lineId !== activeLineId ||
+        nextShowTags !== showAllWireTags;
+      if (cablesNeedRebuild) {
+        activeLineId = lineId;
+        showAllWireTags = nextShowTags;
+        makeCables(paths);
+        explosion = -1;
+      }
       return true;
     },
     pose(angle, e) {
@@ -1057,11 +1332,15 @@ function construct(p, routes, selected, draw, showCovers, initialLineId = null) 
         }
         cables.forEach((f) => f());
       }
+      root.updateMatrixWorld(true);
       flexCables.forEach((f) => f());
+      if (updateDoorGround) updateDoorGround();
     },
     dispose() {
       disposed = true;
       clear(root);
+      for (const m of matPool.values()) m.dispose();
+      matPool.clear();
     },
   };
 }
@@ -1102,10 +1381,17 @@ function viewer(el, pick) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.normalBias = 1.2;
   sun.shadow.bias = -0.00025;
   scene.add(sun);
+
+  window.__PANELMIND_3D_INFO = () => ({
+    calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+  });
 
   const rim = new T.DirectionalLight(0xe5f3ff, 1.05);
   rim.position.set(-400, 100, -100);
@@ -1219,17 +1505,19 @@ function viewer(el, pick) {
 
   function tick() {
     const smooth = (x, y) => (Math.abs(x - y) < 0.003 ? y : x + (y - x) * 0.18);
+    const prevE = e;
     angle = smooth(angle, target);
     e = smooth(e, spread);
     model.pose(angle, e);
-    size();
+    if (e !== prevE) size();
+    else draw();
     if (angle !== target || e !== spread) anim = requestAnimationFrame(tick);
   }
 
   return {
-    load(project, routes, id, lineId = null) {
+    load(project, routes, id, lineId = null, showAllWireTags = false) {
       p = project;
-      if (model?.sync(project, routes, id, lineId)) {
+      if (model?.sync(project, routes, id, lineId, showAllWireTags)) {
         model.setCovers(covers);
         model.pose(angle, e);
         draw();
@@ -1239,7 +1527,7 @@ function viewer(el, pick) {
         scene.remove(model.root);
         model.dispose();
       }
-      model = construct(p, routes, id, draw, covers, lineId);
+      model = construct(p, routes, id, draw, covers, lineId, showAllWireTags);
       scene.add(model.root);
       const span = Math.max(p.width, p.height, p.depth) * 1.1;
       sun.position.set(0.45, 0.7, 1).multiplyScalar(span * 2);
@@ -1254,8 +1542,9 @@ function viewer(el, pick) {
       sun.shadow.camera.updateProjectionMatrix();
       model.root.traverse((n) => {
         if (n.isMesh) {
-          n.receiveShadow = true;
-          n.castShadow = !n.isInstancedMesh;
+          const skipShadow = n.isInstancedMesh || n.userData.noShadow || n.userData.cable;
+          n.receiveShadow = !skipShadow;
+          n.castShadow = !skipShadow;
         }
       });
       model.pose(angle, e);
@@ -1277,8 +1566,29 @@ function viewer(el, pick) {
       renderer.render(scene, camera);
       return renderer.domElement.toDataURL("image/png");
     },
+    exportGlb(filename) {
+      if (!model?.root) return;
+      const exporter = new GLTFExporter();
+      exporter.parse(
+        model.root,
+        (result) => {
+          const blob =
+            result instanceof ArrayBuffer
+              ? new Blob([result], { type: "model/gltf-binary" })
+              : new Blob([JSON.stringify(result)], { type: "model/gltf+json" });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = filename || "cabinet.glb";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        },
+        (err) => console.error("GLB export failed:", err),
+        { binary: true },
+      );
+    },
     reset,
     dispose() {
+      if (window.__PANELMIND_3D_INFO) delete window.__PANELMIND_3D_INFO;
       obs.disconnect();
       controls.dispose();
       cancelAnimationFrame(anim);
@@ -1292,7 +1602,7 @@ function viewer(el, pick) {
   };
 }
 
-export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
+export default memo(function Cabinet({ p, routes, selected, selectedLineId, paused, pick }) {
   const ref = useRef(),
     api = useRef(),
     fn = useRef();
@@ -1300,7 +1610,9 @@ export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
   const [angle, door] = useState(115),
     [e, explode] = useState(0),
     [covers, setCovers] = useState(false),
+    [showWireTags, setShowWireTags] = useState(false),
     [failed, fail] = useState("");
+  const swingCollisions = useMemo(() => analyzeDoorSwingCollision(p).collisions, [p]);
 
   useEffect(() => {
     try {
@@ -1313,8 +1625,9 @@ export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
   }, []);
 
   useEffect(() => {
-    api.current?.load(p, routes, selected, selectedLineId);
-  }, [p, routes, selected, selectedLineId]);
+    if (paused) return;
+    api.current?.load(p, routes, selected, selectedLineId, showWireTags);
+  }, [p, routes, selected, selectedLineId, showWireTags, paused]);
 
   useEffect(() => api.current?.pose(angle, e), [angle, e]);
   useEffect(() => api.current?.setCovers(covers), [covers]);
@@ -1326,6 +1639,27 @@ export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
         <p style={{ padding: 16 }}>
           3D 初始化失败（{failed}）。如确认使用 Chrome，请检查设置「使用图形加速功能（硬件加速）」是否开启并重启浏览器。
         </p>
+      )}
+      {swingCollisions.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            top: 12,
+            left: 12,
+            zIndex: 8,
+            background: "rgba(254, 242, 242, 0.94)",
+            border: "1px solid #f87171",
+            color: "#991b1b",
+            borderRadius: 6,
+            padding: "5px 10px",
+            fontSize: 12,
+            fontWeight: 600,
+            maxWidth: 360,
+          }}
+          title={swingCollisions.map((c) => c.message).join("\n")}
+        >
+          ⚠ 关门扫掠干涉 {swingCollisions.length} 处：{swingCollisions[0].doorTag} ↔ {swingCollisions[0].plateTag} ({swingCollisions[0].angleDeg}°)
+        </div>
       )}
       <div className="views">
         {["轴测", "正面", "侧面", "俯视"].map((v) => (
@@ -1345,6 +1679,12 @@ export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
           }}
         >
           导出3D图
+        </button>
+        <button
+          title="导出标准三维总装模型 (.glb，可直接用 Blender / 机械 CAD 打开)"
+          onClick={() => api.current?.exportGlb(`${p.name || "cabinet"}_三维总装.glb`)}
+        >
+          导出 3D (.glb)
         </button>
       </div>
       <div className="motion">
@@ -1382,7 +1722,14 @@ export default function Cabinet({ p, routes, selected, selectedLineId, pick }) {
         >
           {covers ? "槽盖合" : "槽盖开"}
         </button>
+        <button
+          className={showWireTags ? "active" : ""}
+          onClick={() => setShowWireTags(!showWireTags)}
+          title="密集线束默认仅显示选中回路线号以保持流畅，点击可强制显示全柜 3D 线号牌"
+        >
+          3D线号
+        </button>
       </div>
     </div>
   );
-}
+});

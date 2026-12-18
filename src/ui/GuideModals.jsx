@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { templates } from "../core/engineering";
 import { blank } from "../core/model";
 import { insertCircuit } from "../engine/circuits";
-import { autoLayout, autoWireByPotential } from "../engine/auto";
+import { autoLayout, autoWireByPotential, syncCabinetDefaults } from "../engine/auto";
 import { buildTerminalStrip, findTerminalRailSpot } from "../core/terminals";
 
 const POPULAR_CABINETS = [
@@ -17,21 +17,27 @@ const POPULAR_CABINETS = [
 export function OnboardingWizard({ open, onClose, onCreate, parts }) {
   const [name, setName] = useState("1# PLC 控制柜");
   const [tplId, setTplId] = useState("标准控制柜 · 1800 系列 800×1800×600");
+  const [customDims, setCustomDims] = useState({ width: 800, height: 1800, depth: 600, w: 700, h: 1680 });
   const [preset, setPreset] = useState("plc_demo");
+  const [defPeN, setDefPeN] = useState(true);
+  const [defRelays, setDefRelays] = useState(false);
 
   if (!open) return null;
 
-  const chosen = templates.find((t) => t.id === tplId) || templates[0];
+  const isCustom = tplId === "__custom__";
+  const chosen = isCustom
+    ? { id: "自定义尺寸", ...customDims }
+    : templates.find((t) => t.id === tplId) || templates[0];
 
   const handleCreate = () => {
     let proj = {
       ...blank(name.trim() || "未命名控制柜"),
-      box: chosen.id,
-      width: chosen.width,
-      height: chosen.height,
-      depth: chosen.depth,
-      w: chosen.w,
-      h: chosen.h,
+      box: isCustom ? "" : chosen.id,
+      width: Math.max(200, Number(chosen.width) || 800),
+      height: Math.max(200, Number(chosen.height) || 1800),
+      depth: Math.max(120, Number(chosen.depth) || 600),
+      w: Math.max(150, Number(chosen.w) || 700),
+      h: Math.max(150, Number(chosen.h) || 1680),
     };
 
     if (preset !== "blank") {
@@ -58,6 +64,12 @@ export function OnboardingWizard({ open, onClose, onCreate, parts }) {
       proj.items.push({ ...stripProbe, x: pos.x, y: pos.y });
       proj = autoWireByPotential(proj).project;
     }
+
+    proj = syncCabinetDefaults(proj, parts, {
+      peBar: defPeN,
+      nBar: defPeN,
+      relayBank: defRelays,
+    });
 
     try {
       localStorage.setItem("panelmind_onboarded_v1", "1");
@@ -87,7 +99,7 @@ export function OnboardingWizard({ open, onClose, onCreate, parts }) {
         </div>
 
         <div className="guide-body">
-          <div className="fields" style={{ marginBottom: 10 }}>
+          <div className="wizard-top-grid">
             <label>
               工程 / 柜体名称
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如：1# 恒压供水控制柜" />
@@ -95,13 +107,14 @@ export function OnboardingWizard({ open, onClose, onCreate, parts }) {
             <label>
               全部标准柜体模板（宽×高×深）
               <select value={tplId} onChange={(e) => setTplId(e.target.value)}>
+                <option value="__custom__">自定义柜体尺寸...</option>
                 {[...new Set(templates.map((t) => t.group))].map((g) => (
                   <optgroup key={g} label={g}>
                     {templates
                       .filter((t) => t.group === g)
                       .map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.id}（安装板 {t.w}×{t.h}）
+                          {t.width}×{t.height}×{t.depth}（板 {t.w}×{t.h}）
                         </option>
                       ))}
                   </optgroup>
@@ -109,6 +122,28 @@ export function OnboardingWizard({ open, onClose, onCreate, parts }) {
               </select>
             </label>
           </div>
+          {isCustom && (
+            <div className="wizard-custom-dims">
+              {[
+                ["width", "柜宽(mm)"],
+                ["height", "柜高(mm)"],
+                ["depth", "柜深(mm)"],
+                ["w", "板宽(mm)"],
+                ["h", "板高(mm)"],
+              ].map(([k, lbl]) => (
+                <label key={k}>
+                  {lbl}
+                  <input
+                    type="number"
+                    min="120"
+                    max="4000"
+                    value={customDims[k]}
+                    onChange={(e) => setCustomDims({ ...customDims, [k]: +e.target.value || 600 })}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
 
           <b className="guide-sec-lbl">1. 常用标准控制柜快选（含 1800 系列）</b>
           <div className="wizard-cards">
@@ -143,6 +178,18 @@ export function OnboardingWizard({ open, onClose, onCreate, parts }) {
                 <span>{desc}</span>
               </button>
             ))}
+          </div>
+
+          <b className="guide-sec-lbl">3. 柜体默认配电排与控制继电器（可在右侧属性面板随时增减）</b>
+          <div className="acc-list" style={{ marginTop: 6 }}>
+            <label>
+              <input type="checkbox" checked={defPeN} onChange={(e) => setDefPeN(e.target.checked)} />
+              默认配置 PE 接地铜排 + N 零线铜排（星形接零/接地）
+            </label>
+            <label>
+              <input type="checkbox" checked={defRelays} onChange={(e) => setDefRelays(e.target.checked)} />
+              默认配置 4 路中间继电器控制组（施耐德 RXM2LB2BD 24VDC）
+            </label>
           </div>
         </div>
 
@@ -209,6 +256,7 @@ export function HelpModal({ open, onClose, onRestartWizard }) {
               <div><kbd>W</kbd><span>手动接线（自动识别线径与颜色）</span></div>
               <div><kbd>P</kbd><span>显示/隐藏全部端子接线点</span></div>
               <div><kbd>1 ~ 5</kbd><span>切换 2D / 分屏 / 3D / 原理图 / 铭牌</span></div>
+              <div><kbd>B</kbd><span>隐藏 / 弹出左侧器件库面板</span></div>
               <div><kbd>Ctrl+Z / Y</kbd><span>撤销 / 重做上一步</span></div>
               <div><kbd>Ctrl+C / V / D</kbd><span>复制 / 粘贴 / 原位复刻器件</span></div>
               <div><kbd>方向键</kbd><span>1mm 微移器件（Shift+方向 0.5mm）</span></div>

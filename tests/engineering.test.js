@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { templates, gridSteps, step, classify, wireInfo, isBad3D, hasHealthy3D, reviewProject, trustBadge, inferWireRole } from "../src/core/engineering.js";
+import { templates, gridSteps, step, classify, wireInfo, isBad3D, hasHealthy3D, reviewProject, trustBadge, inferWireRole, AUX_CONTACT_MODULES, applyContactorAuxModule } from "../src/core/engineering.js";
 import {
   NAMEPLATE_STYLES,
   NAMEPLATE_SPECS,
@@ -25,6 +25,7 @@ import {
   analyzeLayoutWarnings,
   analyzeThermal,
   autoWireByPotential,
+  syncCabinetDefaults,
 } from "../src/engine/auto.js";
 import { buildTerminalStrip, resizeTerminalStrip } from "../src/core/terminals.js";
 import { insertCircuit, assignWireNumbers } from "../src/engine/circuits.js";
@@ -34,8 +35,9 @@ import {
   generateCabinetFromIO,
   SAMPLE_IO_CSV,
 } from "../src/engine/io_generator.js";
-import { calculatePricing } from "../src/outputs/pricing.js";
-import { createSnapshot, diffProjects, restoreSnapshot } from "../src/core/versions.js";
+import { buildSchematicModel } from "../src/core/schematic_model.js";
+import { buildSchematicPdfHtml } from "../src/outputs/schematic_pdf.js";
+import { formatDeviceDesignation, TERMINAL_MODEL, STANDARD_CIRCUIT_SPECS } from "../src/core/schematic_rules.js";
 import {
   buildBomSummary,
   buildCutList,
@@ -223,14 +225,6 @@ test("跨门走线、3D关门碰撞、AI/IO一键成柜、核价与版本Diff", 
   const check = inspect(generated.project);
   assert.ok(check.routes.some((r) => r.crossDoor && r.path));
 
-  const price = calculatePricing(generated.project, check.routes);
-  assert.ok(price.totalCost > 0 && price.quoteWithTax > price.totalCost);
-
-  const snapProj = createSnapshot(generated.project, "V1.0");
-  const modified = insertCircuit(snapProj, parts, "motor", { kw: 7.5 });
-  const diff = diffProjects(snapProj.snapshots[0], modified);
-  assert.ok(diff.hasChanges && diff.addedItems.length >= 3);
-
   // Force a shallow cabinet to verify door closing collision detection
   const shallow = { ...generated.project, depth: 90 };
   const cols = checkDoorCollision(shallow);
@@ -343,34 +337,14 @@ test("V1.5 P0: 跨门三维实算长度、强弱电分槽、完整版本Diff/恢
   assert.ok(auditElectrical(powerDuctProj, segRes.routes).some((s) => s.includes("强弱电混槽")));
   assert.equal(buildCutList(powerDuctProj, segRes.routes)[crossIdx].gauge, "1.5 mm²");
 
-  // 3. Version diff detects wire pin changes & moved items even at equal line count, and restoreSnapshot reverts them
-  const withSnap = createSnapshot(p, "V1.0基准");
-  const snap = withSnap.snapshots[0];
-  const modified = {
-    ...withSnap,
-    items: withSnap.items.map((o) => (o.key === doorBtn.key ? { ...o, x: o.x + 80 } : o)),
-    lines: withSnap.lines.map((l, idx) =>
-      idx === crossIdx ? { ...l, b: { ...l.b, i: (l.b.i + 1) % 2 } } : l,
-    ),
-  };
-  const diff = diffProjects(snap, modified);
-  assert.equal(diff.lineDiff, 0);
-  assert.equal(diff.hasChanges, true);
-  assert.ok(diff.movedItems.length >= 1);
-  assert.ok(diff.wireChanges.length >= 1);
-
-  const restored = restoreSnapshot(modified, snap.id);
-  assert.equal(restored.items.find((o) => o.key === doorBtn.key).x, doorBtn.x);
-  assert.equal(restored.lines[crossIdx].b.i, p.lines[crossIdx].b.i);
-
-  // 4. Drill table has un-truncated holes +待复核 status + CNC warning in PDF, and trustBadge works
+  // 3. Drill table has un-truncated holes + verified/review status in PDF, and trustBadge works
   const bigProj = insertCircuit(p, parts, "motor_rev");
   const drills = buildDrillTable(bigProj);
   assert.ok(drills.length > 24);
-  assert.ok(drills.every((h) => h.status === "待复核(程序推算)"));
+  assert.ok(drills.some((h) => h.verified) && drills.every((h) => h.status));
   const html = generatePdfReportHtml(bigProj, inspect(bigProj).routes);
   assert.ok(html.includes(`>${drills.length}</td>`));
-  assert.ok(html.includes("数控加工风险提示"));
+  assert.ok(html.includes("数控加工提示"));
   assert.equal(trustBadge({ kind: "part", cat: "接触器", pins: [] }).level, "missing");
 });
 
@@ -743,4 +717,262 @@ test("V2.1: 器件库全量3D与接线点零缺漏、目录规整及Favicon统�
   const html = fs.readFileSync("index.html", "utf8");
   assert.ok(html.includes("/favicon.svg") && html.includes("/src/main.jsx"));
   assert.ok(valid(JSON.parse(fs.readFileSync("examples/示例控制柜.panelmind", "utf8"))));
+});
+
+test("V2.2: 原理图100%全连接映射、EPLAN/CAD自动识别布局及双向同步验证", () => {
+  const parts = prep(JSON.parse(fs.readFileSync("library/base.json", "utf8")));
+  const ioProj = generateCabinetFromIO(parseIoCsv(SAMPLE_IO_CSV), parts).project;
+  const routes = inspect(ioProj).routes;
+  const model = buildSchematicModel(ioProj, routes);
+
+  // 1. Zero connection truncation & 100% graphical coverage
+  assert.equal(model.audit.totalLines, ioProj.lines.length);
+  assert.equal(model.audit.coveredLines, ioProj.lines.length);
+  assert.equal(model.audit.uncoveredLines, 0);
+  assert.ok(model.audit.coverageOk);
+
+  // 2. All PLC modules included and no fabricated EXT- terminal cable names
+  const plcCount = ioProj.items.filter((o) => o.cat === "PLC").length;
+  assert.equal(model.plcModules.length, plcCount);
+  for (const st of model.terminalStrips) {
+    for (const row of st.rows) {
+      assert.ok(!String(row.extCable || "").startsWith("EXT-"));
+    }
+  }
+
+  // 3. Removing all ducts marks lines unrouted without losing schematic connections
+  const noDuctProj = { ...ioProj, items: ioProj.items.filter((o) => o.kind !== "duct") };
+  const noDuctModel = buildSchematicModel(noDuctProj, inspect(noDuctProj).routes);
+  assert.equal(noDuctModel.audit.coveredLines, noDuctProj.lines.length);
+  assert.ok(noDuctModel.audit.unroutedLines > 0);
+});
+
+test("V2.3: 电气布线与原理图规范v1.1（=+-标识、G1-G5硬门禁、红线错误拦截与控制回路解析）", () => {
+  // 1. Standard rules & designations (=高层+位置-设备)
+  assert.deepEqual(TERMINAL_MODEL.thermal_relay.nc_protect, ["95", "96"]);
+  assert.deepEqual(TERMINAL_MODEL.thermal_relay.no_alarm, ["97", "98"]);
+  assert.equal(formatDeviceDesignation({ tag: "KM1", cat: "接触器" }, "EC00"), "=DJ+EC00-KM1");
+  assert.equal(formatDeviceDesignation({ tag: "PLC1", cat: "PLC" }, "EC00"), "=PLC+EC00-PLC1");
+  assert.equal(formatDeviceDesignation({ tag: "XT1", kind: "terminal", cat: "端子" }, "EC00"), "=XT+EC00-XT1");
+  assert.ok(Object.keys(STANDARD_CIRCUIT_SPECS).length === 5);
+
+  // 2. Compliant self-lock + thermal 95-96 protection passes G1-G5 and parses controlBranches
+  const compliantProj = {
+    ...blank("v1.1合规测试"),
+    locationCode: "EC00",
+    items: [
+      { key: "qf1", tag: "QF1", cat: "断路器", kind: "part", model: "NSX100", face: 0, x: 50, y: 100, w: 60, h: 90, pins: [["1", 10, 80, "上"], ["2", 10, 10, "下"]] },
+      { key: "km1", tag: "KM1", cat: "接触器", kind: "part", model: "LC1D25", face: 0, x: 140, y: 100, w: 50, h: 80, pins: [["1/L1", 10, 70, "上"], ["2/T1", 10, 10, "下"], ["13", 30, 70, "上"], ["14", 30, 10, "下"], ["A1", 40, 70, "上"], ["A2", 40, 10, "下"]] },
+      { key: "fr1", tag: "FR1", cat: "热继电器", kind: "part", model: "LRD21", face: 0, x: 140, y: 200, w: 50, h: 60, pins: [["95", 10, 50, "上"], ["96", 10, 10, "下"], ["97", 30, 50, "上"], ["98", 30, 10, "下"]] },
+      { key: "sb1", tag: "SB1", cat: "按钮", kind: "part", model: "XB2-BA42", face: 1, x: 100, y: 100, w: 30, h: 30, pins: [["11", 10, 20, "上"], ["12", 10, 10, "下"]] },
+      { key: "vfd1", tag: "UF1", cat: "变频器", kind: "part", model: "ATV320U40N4", face: 0, x: 250, y: 100, w: 120, h: 160, pins: [["L1/R", 20, 150, "上"], ["U/T1", 20, 10, "下"]] },
+      { key: "xt1", tag: "XT1", cat: "端子", kind: "terminal", model: "UT2.5", face: 0, x: 50, y: 300, w: 80, h: 40, pins: [["1", 20, 20, "上"]] },
+    ],
+    lines: [
+      { id: "c1", a: { key: "sb1", i: 1 }, b: { key: "fr1", i: 0 }, role: "ac", wireNo: "3" },
+      { id: "c2", a: { key: "fr1", i: 1 }, b: { key: "km1", i: 4 }, role: "ac", wireNo: "7" },
+      { id: "c3", a: { key: "km1", i: 5 }, b: { key: "xt1", i: 0 }, role: "neutral", wireNo: "2" },
+    ],
+  };
+  const okModel = buildSchematicModel(compliantProj, []);
+  assert.equal(okModel.byKey.get("km1").fullTag, "=DJ+EC00-KM1");
+  assert.equal(okModel.byKey.get("xt1").fullTag, "=XT+EC00-XT1");
+  assert.equal(okModel.compliance.allGatesPassed, true);
+  assert.equal(okModel.controlBranches.length, 1);
+  assert.equal(okModel.controlBranches[0].frProt.dev.key, "fr1");
+  assert.ok(okModel.compliance.toBeCalibrated.some((t) => t.includes("<待整定:FR整定电流>")));
+  assert.ok(okModel.compliance.toBeCalibrated.some((t) => t.includes("<待整定:变频参数>")));
+
+  // 3. Violation tests: G5-FR (97-98 misuse), G5-VFD (supply->U/T1), G5-PEN (PE/N mix), G4 (missing A2), G1 (? tag), G3 (duplicate tag)
+  const badProj = {
+    ...compliantProj,
+    items: [
+      ...compliantProj.items,
+      { key: "km2", tag: "KM1", cat: "接触器", kind: "part", model: "LC1D09", face: 0, x: 400, y: 100, w: 50, h: 80, pins: [["A1", 10, 70, "上"], ["A2", 10, 10, "下"]] },
+      { key: "unk", tag: "K?", cat: "继电器", kind: "part", model: "RXM2LB2BD", face: 0, x: 480, y: 100, w: 30, h: 40, pins: [["A1", 10, 30, "上"], ["A2", 10, 10, "下"]] },
+      { key: "pe1", tag: "PE1", cat: "汇流排", kind: "part", model: "PE", face: 0, x: 50, y: 400, w: 60, h: 20, pins: [["PE", 20, 10, "上"]] },
+    ],
+    lines: [
+      // FR 97 (idx 2) -> KM2 A1 (idx 0) with A2 left unconnected (G5-FR + G4)
+      { id: "b1", a: { key: "fr1", i: 2 }, b: { key: "km2", i: 0 }, role: "ac", wireNo: "E1" },
+      // QF1 output -> VFD U/T1 output (G5-VFD)
+      { id: "b2", a: { key: "qf1", i: 1 }, b: { key: "vfd1", i: 1 }, role: "l1", wireNo: "E2" },
+      // PE pin wired as N role (G5-PEN)
+      { id: "b3", a: { key: "pe1", i: 0 }, b: { key: "xt1", i: 0 }, role: "neutral", wireNo: "E3" },
+    ],
+  };
+  const badModel = buildSchematicModel(badProj, []);
+  const codes = new Set(badModel.compliance.issues.map((i) => i.code));
+  assert.equal(badModel.compliance.allGatesPassed, false);
+  for (const expected of ["G1", "G3", "G4", "G5-FR", "G5-VFD", "G5-PEN"]) {
+    assert.ok(codes.has(expected), `Expected violation code ${expected}, got ${[...codes].join(",")}`);
+  }
+});
+
+test("V2.4: 布局连线驱动标准多页原理图合成（零伪线、100%覆盖、等电位合并与A3矢量PDF）", () => {
+  const layoutProj = {
+    ...blank("布局驱动原理图测试"),
+    locationCode: "EC00",
+    items: [
+      { key: "qf1", tag: "QF1", cat: "断路器", kind: "part", model: "NSX100", face: 0, x: 40, y: 80, w: 60, h: 90, pins: [["1", 10, 80, "上"], ["3", 30, 80, "上"], ["5", 50, 80, "上"], ["2", 10, 10, "下"], ["4", 30, 10, "下"], ["6", 50, 10, "下"]] },
+      { key: "km1", tag: "KM1", cat: "接触器", kind: "part", model: "LC1D25", face: 0, x: 130, y: 80, w: 50, h: 80, pins: [["1/L1", 10, 70, "上"], ["3/L2", 25, 70, "上"], ["5/L3", 40, 70, "上"], ["2/T1", 10, 10, "下"], ["4/T2", 25, 10, "下"], ["6/T3", 40, 10, "下"], ["13", 10, 50, "上"], ["14", 10, 30, "下"], ["A1", 40, 50, "上"], ["A2", 40, 30, "下"]] },
+      { key: "fr1", tag: "FR1", cat: "热继电器", kind: "part", model: "LRD21", face: 0, x: 130, y: 180, w: 50, h: 60, pins: [["1/L1", 10, 50, "上"], ["3/L2", 25, 50, "上"], ["5/L3", 40, 50, "上"], ["2/T1", 10, 10, "下"], ["4/T2", 25, 10, "下"], ["6/T3", 40, 10, "下"], ["95", 10, 30, "上"], ["96", 20, 30, "下"]] },
+      { key: "sb1", tag: "SB1", cat: "按钮", kind: "part", model: "XB2-BA42", face: 1, x: 80, y: 80, w: 30, h: 30, pins: [["11", 10, 20, "上"], ["12", 10, 10, "下"]] },
+      { key: "sb2", tag: "SB2", cat: "按钮", kind: "part", model: "XB2-BA31", face: 1, x: 130, y: 80, w: 30, h: 30, pins: [["13", 10, 20, "上"], ["14", 10, 10, "下"]] },
+      { key: "plc1", tag: "PLC1", cat: "PLC", kind: "part", model: "6ES7288-1SR40", face: 0, x: 240, y: 80, w: 140, h: 100, pins: [["I0.0", 20, 90, "上"], ["1M", 40, 90, "上"], ["Q0.0", 20, 10, "下"]] },
+      { key: "xt1", tag: "XT1", cat: "端子", kind: "terminal", model: "UT2.5", face: 0, x: 60, y: 300, w: 100, h: 40, pins: [["U1", 15, 20, "上"], ["V1", 40, 20, "上"], ["W1", 65, 20, "上"], ["N", 85, 20, "上"]] },
+    ],
+    lines: [
+      // Real 3-phase power chain: QF1 -> KM1 -> FR1 -> XT1
+      { id: "p1", a: { key: "qf1", i: 3 }, b: { key: "km1", i: 0 }, role: "l1", wireNo: "L11", gauge: "2.5 mm²" },
+      { id: "p2", a: { key: "qf1", i: 4 }, b: { key: "km1", i: 1 }, role: "l2", wireNo: "L21", gauge: "2.5 mm²" },
+      { id: "p3", a: { key: "qf1", i: 5 }, b: { key: "km1", i: 2 }, role: "l3", wireNo: "L31", gauge: "2.5 mm²" },
+      { id: "m1", a: { key: "km1", i: 3 }, b: { key: "fr1", i: 0 }, role: "l1", wireNo: "L12", gauge: "2.5 mm²" },
+      { id: "m2", a: { key: "km1", i: 4 }, b: { key: "fr1", i: 1 }, role: "l2", wireNo: "L22", gauge: "2.5 mm²" },
+      { id: "m3", a: { key: "km1", i: 5 }, b: { key: "fr1", i: 2 }, role: "l3", wireNo: "L32", gauge: "2.5 mm²" },
+      { id: "d1", a: { key: "fr1", i: 3 }, b: { key: "xt1", i: 0 }, role: "l1", wireNo: "U", gauge: "2.5 mm²" },
+      { id: "d2", a: { key: "fr1", i: 4 }, b: { key: "xt1", i: 1 }, role: "l2", wireNo: "V", gauge: "2.5 mm²" },
+      { id: "d3", a: { key: "fr1", i: 5 }, b: { key: "xt1", i: 2 }, role: "l3", wireNo: "W", gauge: "2.5 mm²" },
+      // Real self-lock control chain with equipotential node at FR1:95
+      { id: "k1", a: { key: "sb1", i: 1 }, b: { key: "sb2", i: 0 }, role: "ac", wireNo: "3" },
+      { id: "k2", a: { key: "sb1", i: 1 }, b: { key: "km1", i: 6 }, role: "ac", wireNo: "3" },
+      { id: "k3", a: { key: "sb2", i: 1 }, b: { key: "fr1", i: 6 }, role: "ac", wireNo: "5" },
+      { id: "k4", a: { key: "km1", i: 7 }, b: { key: "fr1", i: 6 }, role: "ac", wireNo: "5" },
+      { id: "k5", a: { key: "fr1", i: 7 }, b: { key: "km1", i: 8 }, role: "ac", wireNo: "7" },
+      { id: "k6", a: { key: "km1", i: 9 }, b: { key: "xt1", i: 3 }, role: "neutral", wireNo: "N" },
+      // PLC signal
+      { id: "s1", a: { key: "sb2", i: 1 }, b: { key: "plc1", i: 0 }, role: "plus", wireNo: "+24V" },
+    ],
+  };
+
+  const model = buildSchematicModel(layoutProj, []);
+  assert.ok(model.nets.length > 0 && model.nets.length < layoutProj.lines.length, "Connected pins should merge into shared equipotential nets");
+  assert.equal(model.audit.coveredLines, layoutProj.lines.length, "100% of wires must be covered across synthesized sheets");
+  assert.equal(model.audit.uncoveredLines, 0);
+
+  // Sheet composition checks
+  const kinds = model.sheets.map((s) => s.kind);
+  for (const reqKind of ["index", "power", "main", "control", "plc", "terminal"]) {
+    assert.ok(kinds.includes(reqKind), `Expected synthesized sheet kind ${reqKind}`);
+  }
+  assert.equal(model.mainFeeders.length, 1);
+  assert.ok(model.mainFeeders[0].phases.every((ph) => ph.upWire && ph.midWire && ph.downWire));
+
+  // Unwired drive must have ZERO fabricated wires
+  const emptyProj = { ...layoutProj, lines: [] };
+  const emptyModel = buildSchematicModel(emptyProj, []);
+  assert.ok(emptyModel.mainFeeders[0].phases.every((ph) => !ph.upWire && !ph.midWire && !ph.downWire));
+
+  // A3 landscape PDF output check
+  const pdfHtml = buildSchematicPdfHtml(layoutProj, model.sheets.map((s) => ({
+    pageCode: s.pageCode,
+    title: s.title,
+    svgMarkup: `<svg viewBox="0 0 1188 840"><text x="20" y="20">${s.pageCode}</text></svg>`,
+  })), model.compliance);
+  assert.ok(pdfHtml.includes("@page { size: A3 landscape; margin: 0; }"));
+  assert.ok(pdfHtml.includes(model.sheets[0].pageCode));
+});
+
+test("V2.5: 4脚按钮/网线通讯页/接触器辅助触点附件/柜体默认零地排与电位点配置", () => {
+  // 1. All buttons & E-stops get 4 wiring pins (strictly 2 top + 2 bottom), PLC CPUs & HMIs get Ethernet ports
+  const btnNorm = classify({ id: "b1", model: "XB2BA31C", name: "绿色按钮", brand: "施耐德", w: 29, h: 29, pins: [["13", 10, 20], ["14", 10, 8]] });
+  assert.equal(btnNorm.pins.length, 4);
+  assert.deepEqual(btnNorm.pins.map((x) => x[0]), ["11", "13", "12", "14"]);
+  assert.equal(btnNorm.pins.filter((x) => x[3] === "上").length, 2);
+  assert.equal(btnNorm.pins.filter((x) => x[3] === "下").length, 2);
+
+  const estopNorm = classify({ id: "e1", model: "XB2BS542C", name: "急停按钮", brand: "施耐德", w: 40, h: 40, pins: [["11", 10, 30], ["12", 10, 10]] });
+  assert.equal(estopNorm.pins.length, 4);
+  assert.deepEqual(estopNorm.pins.map((x) => x[0]), ["11", "21", "12", "22"]);
+  assert.equal(estopNorm.pins.filter((x) => x[3] === "上").length, 2);
+  assert.equal(estopNorm.pins.filter((x) => x[3] === "下").length, 2);
+
+  const smartCpu = classify({ id: "p1", model: "6ES7288-1SR40-0AA1", name: "CPU SR40", brand: "西门子", w: 125, h: 100, pins: [["L+", 10, 90], ["I0.0", 20, 90]] });
+  assert.ok(smartCpu.pins.some(([n]) => n === "ETH/PN"));
+  assert.ok(smartCpu.pins.some(([n]) => n === "RS485"));
+
+  const hmiPanel = classify({ id: "h1", model: "6AV2123-2JB03-0AX0", name: "KTP900", brand: "西门子", w: 267, h: 206, pins: [["-X80:1", 20, 10], ["-X80:2", 40, 10], ["PE", 60, 10]] });
+  assert.ok(hmiPanel.pins.some(([n]) => n === "ETH/LAN"));
+
+  // 2. Network cable role detection
+  const ethRole = inferWireRole(smartCpu, ["ETH/PN"], hmiPanel, ["ETH/LAN"]);
+  assert.equal(ethRole.role, "eth");
+  assert.equal(ethRole.gauge, "Cat5e 网线");
+  const rs485Role = inferWireRole(smartCpu, ["RS485"], { cat: "变频器" }, ["RS485"]);
+  assert.equal(rs485Role.role, "comm");
+
+  // 3. Contactor front-mounted auxiliary contact module -> pins + separate BOM entry
+  const kmBase = {
+    key: "km1", tag: "KM1", cat: "接触器", kind: "part", brand: "施耐德", model: "LC1D09BD", name: "接触器", face: 0, x: 50, y: 50, w: 45, h: 77, d: 80,
+    pins: [["1/L1", 8, 70], ["3/L2", 18, 70], ["5/L3", 28, 70], ["A1", 38, 70], ["2/T1", 8, 8], ["4/T2", 18, 8], ["6/T3", 28, 8], ["A2", 38, 8]],
+  };
+  const kmWithAux = applyContactorAuxModule(kmBase, "LADN22");
+  assert.equal(kmWithAux.auxModule, "LADN22");
+  assert.equal(kmWithAux.pins.length, kmBase.pins.length + 8);
+  assert.ok(kmWithAux.pins.some(([n]) => n === "53") && kmWithAux.pins.some(([n]) => n === "84"));
+  const bom = buildBomSummary({ ...blank("BOM辅助测试"), items: [kmWithAux] });
+  assert.ok(bom.some((r) => r.model === "LADN22" && r.cat === "附件"));
+
+  // 4. Cabinet default PE/N busbars and 4-channel control relay bank
+  let defProj = blank("默认配置柜");
+  defProj = syncCabinetDefaults(defProj, [], { peBar: true, nBar: true, relayBank: true });
+  assert.ok(defProj.items.some((o) => o.tag === "PE" && o.cat === "汇流排"));
+  assert.ok(defProj.items.some((o) => o.tag === "N" && o.cat === "汇流排"));
+  assert.equal(defProj.items.filter((o) => o.cat === "继电器").length, 4);
+
+  // 5. Schematic =NET Ethernet sheet + custom potentials
+  const netProj = {
+    ...defProj,
+    potentials: [{ id: "pot-custom", name: "24V_EXT", label: "外部仪表电源", color: "#0284c7", role: "plus", gauge: "1.0 mm²" }],
+    items: [
+      ...defProj.items,
+      { ...smartCpu, key: "plc1", tag: "PLC1", face: 0, x: 40, y: 120, elecParams: { ip: "192.168.2.1" } },
+      { ...hmiPanel, key: "hmi1", tag: "HMI1", face: 1, x: 60, y: 120, elecParams: { ip: "192.168.2.2" } },
+    ],
+    lines: [
+      {
+        id: "net1",
+        a: { key: "plc1", i: smartCpu.pins.findIndex(([n]) => n === "ETH/PN") },
+        b: { key: "hmi1", i: hmiPanel.pins.findIndex(([n]) => n === "ETH/LAN") },
+        role: "eth",
+        gauge: "Cat5e 网线",
+        wireNo: "ETH-1",
+      },
+      {
+        id: "pw1",
+        a: { key: "plc1", i: 0 },
+        b: { key: defProj.items.find((o) => o.tag === "PE").key, i: 0 },
+        role: "plus",
+        wireNo: "24V_EXT",
+      },
+    ],
+  };
+  const netModel = buildSchematicModel(netProj, []);
+  assert.ok(netModel.potentials.some((pt) => pt.name === "24V_EXT"));
+  assert.ok(netModel.sheets.some((s) => s.kind === "network" && s.hl === "NET"));
+  assert.ok(netModel.connections.find((c) => c.id === "pw1")?.potentialDef?.name === "24V_EXT");
+
+  // 6. Cross-door wire initiated from Front Door (face=1) & multi-device single-point hinge bundling
+  const multiCrossProj = {
+    ...netProj,
+    items: [
+      ...netProj.items,
+      { ...btnNorm, key: "sb_top", tag: "SB1", face: 1, x: 180, y: 380 },
+    ],
+    lines: [
+      ...netProj.lines,
+      { id: "btnCross", a: { key: "sb_top", i: 0 }, b: { key: "plc1", i: 1 }, role: "control", wireNo: "DI0" },
+    ],
+  };
+  const crossCheck = inspect(multiCrossProj);
+  const netRoute = crossCheck.routes.find((r) => r.l.id === "net1");
+  const btnRoute = crossCheck.routes.find((r) => r.l.id === "btnCross");
+  assert.equal(netRoute.crossDoor, true);
+  assert.equal(netRoute.face, 0);
+  assert.equal(btnRoute.crossDoor, true);
+  assert.equal(netRoute.hingeY, btnRoute.hingeY);
+  assert.equal(netRoute.doorPath[0][0], 26);
+  assert.equal(netRoute.doorPath[0][1], netRoute.hingeY);
+  assert.equal(btnRoute.doorPath[0][0], 26);
+  assert.equal(btnRoute.doorPath[0][1], btnRoute.hingeY);
 });

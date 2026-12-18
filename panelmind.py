@@ -1,4 +1,5 @@
-import io, json, os, subprocess, threading, sys, urllib.request, webbrowser, hashlib
+import io, json, os, threading, sys, urllib.request, webbrowser, hashlib, subprocess
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'scripts'))
@@ -11,6 +12,8 @@ HOST = '127.0.0.1:18761'
 URL = 'http://' + HOST
 COMP_DIR = ROOT / '元器件库'
 CUSTOM_DIR = COMP_DIR / '自定义补充'
+PROJECTS_DIR = ROOT / 'projects'
+PROJECTS_BACKUP_DIR = PROJECTS_DIR / 'backups'
 
 
 def read(name):
@@ -149,6 +152,102 @@ def save_custom_component(item):
     return record, f'自定义补充/{fname}'
 
 
+def _safe_project_id(raw):
+    text = str(raw or '').strip()
+    text = text.replace('..', '_')
+    cleaned = re.sub(r'[^\w\u4e00-\u9fff-]+', '_', text).strip('._')
+    return (cleaned or 'default_project')[:80]
+
+
+def list_projects():
+    if not PROJECTS_DIR.is_dir():
+        return []
+    out = []
+    for f in PROJECTS_DIR.glob('*.panelmind.json'):
+        if not f.is_file():
+            continue
+        pid = f.name[:-len('.panelmind.json')]
+        try:
+            data = json.loads(f.read_text(encoding='utf8'))
+            cabs = data.get('cabinets') if isinstance(data, dict) else None
+            cab_count = len(cabs) if isinstance(cabs, list) else (1 if isinstance(data, dict) and data.get('items') else 0)
+            pname = (data.get('projectName') if isinstance(data, dict) else None) or pid
+            updated = (data.get('updatedAt') if isinstance(data, dict) else None) or datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec='seconds')
+            out.append({
+                'id': pid,
+                'projectName': str(pname),
+                'cabinetCount': cab_count,
+                'updatedAt': str(updated),
+                'sizeBytes': f.stat().st_size,
+            })
+        except Exception:
+            continue
+    out.sort(key=lambda r: r['updatedAt'], reverse=True)
+    return out
+
+
+def save_project_file(payload):
+    if not isinstance(payload, dict):
+        raise ValueError('invalid project payload')
+    cabs = payload.get('cabinets')
+    if not isinstance(cabs, list) or not cabs:
+        raise ValueError('cabinets must be non-empty list')
+    pid = _safe_project_id(payload.get('id') or payload.get('projectName') or 'default_project')
+    first_name = cabs[0].get('name') if isinstance(cabs[0], dict) else ''
+    project_name = str(payload.get('projectName') or first_name or '控制柜工程').strip() or '控制柜工程'
+    now = datetime.now()
+    saved_at = now.isoformat(timespec='seconds')
+    doc = {
+        'id': pid,
+        'projectName': project_name,
+        'cabinets': cabs,
+        'activeIdx': int(payload.get('activeIdx') or 0),
+        'updatedAt': saved_at,
+    }
+    raw_text = json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+    raw_bytes = raw_text.encode('utf8')
+    if len(raw_bytes) > 30 * 1024 * 1024:
+        raise ValueError('project exceeds 30MB limit')
+
+    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+    target = (PROJECTS_DIR / f'{pid}.panelmind.json').resolve()
+    if not target.is_relative_to(PROJECTS_DIR.resolve()):
+        raise ValueError('invalid project path')
+    temp = PROJECTS_DIR / f'{pid}.panelmind.tmp'
+    temp.write_bytes(raw_bytes)
+    temp.replace(target)
+
+    backup_created = False
+    is_auto = bool(payload.get('auto'))
+    PROJECTS_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    existing_backups = sorted(PROJECTS_BACKUP_DIR.glob(f'{pid}_*.json'))
+    need_backup = not is_auto
+    if is_auto:
+        if not existing_backups:
+            need_backup = True
+        else:
+            newest_mtime = existing_backups[-1].stat().st_mtime
+            if now.timestamp() - newest_mtime >= 300:
+                need_backup = True
+    if need_backup:
+        ts = now.strftime('%Y%m%d_%H%M%S')
+        bpath = PROJECTS_BACKUP_DIR / f'{pid}_{ts}.json'
+        bpath.write_bytes(raw_bytes)
+        backup_created = True
+        existing_backups = sorted(PROJECTS_BACKUP_DIR.glob(f'{pid}_*.json'))
+        while len(existing_backups) > 10:
+            oldest = existing_backups.pop(0)
+            oldest.unlink(missing_ok=True)
+
+    return {
+        'ok': True,
+        'id': pid,
+        'projectName': project_name,
+        'savedAt': saved_at,
+        'backupCreated': backup_created,
+    }
+
+
 lock = threading.Lock()
 
 
@@ -177,6 +276,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(b'PanelMind', 'text/plain')
         if path == '/parts':
             return self.send(json.dumps(load_all_parts(), ensure_ascii=False).encode('utf8'))
+        if path == '/projects':
+            return self.send(json.dumps(list_projects(), ensure_ascii=False).encode('utf8'))
+        if path.startswith('/projects/'):
+            raw_id = path[len('/projects/'):]
+            if not raw_id or '/' in raw_id or '\\' in raw_id or '..' in raw_id:
+                return self.send_error(404)
+            pid = _safe_project_id(raw_id[:-len('.panelmind.json')] if raw_id.endswith('.panelmind.json') else raw_id)
+            try:
+                proj_root = PROJECTS_DIR.resolve()
+                f = (PROJECTS_DIR / f'{pid}.panelmind.json').resolve()
+                if not (f.is_relative_to(proj_root) and f.is_file()):
+                    return self.send_error(404)
+                return self.send(f.read_bytes(), 'application/json')
+            except Exception:
+                return self.send_error(404)
         if path.startswith('/components/'):
             rel = path[len('/components/'):]
             try:
@@ -194,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             if f.is_file():
                 return self.send(f.read_bytes(), 'image/svg+xml')
             return self.send_error(404)
-        elif re.fullmatch(r'/assets/[\w-]+\.(js|css)', path):
+        elif re.fullmatch(r'/assets/[\w.-]+\.(js|css)', path) and '..' not in path:
             f = ROOT / 'dist' / path[1:]
         elif re.fullmatch(r'/library/[a-f0-9]{64}\.(png|jpe?g)', path):
             f = ROOT / path[1:]
@@ -304,6 +418,35 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(json.dumps({'ok': True, 'id': record['id'], 'libPath': rel, 'count': count}, ensure_ascii=False).encode('utf8'))
             except Exception as e:
                 print(repr(e))
+                self.send_error(422)
+        elif self.path == '/projects/save':
+            try:
+                size = int(self.headers['Content-Length'])
+                if not 0 < size <= 30000000:
+                    return self.send_error(413)
+                payload = json.loads(self.rfile.read(size).decode('utf8'))
+                with lock:
+                    res = save_project_file(payload)
+                self.send(json.dumps(res, ensure_ascii=False).encode('utf8'))
+            except Exception as e:
+                print('projects/save error:', repr(e))
+                self.send_error(422)
+        elif self.path == '/projects/delete':
+            try:
+                size = int(self.headers['Content-Length'])
+                if not 0 < size <= 65536:
+                    return self.send_error(413)
+                payload = json.loads(self.rfile.read(size).decode('utf8'))
+                pid = _safe_project_id(payload.get('id') if isinstance(payload, dict) else '')
+                with lock:
+                    if PROJECTS_DIR.is_dir():
+                        proj_root = PROJECTS_DIR.resolve()
+                        f = (PROJECTS_DIR / f'{pid}.panelmind.json').resolve()
+                        if f.is_relative_to(proj_root) and f.is_file():
+                            f.unlink()
+                self.send(json.dumps({'ok': True, 'id': pid}, ensure_ascii=False).encode('utf8'))
+            except Exception as e:
+                print('projects/delete error:', repr(e))
                 self.send_error(422)
         else:
             return self.send_error(404)

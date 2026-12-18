@@ -6,9 +6,15 @@ const values = (rows, key) =>
   );
 export function Filters({ parts, filtered, f, set, reset }) {
   const onlyHealthy = f.healthy !== false;
-  const base = onlyHealthy
-    ? parts.filter((o) => o.healthy3d && (o.pins?.length > 0 || /SK 3238\.200/.test(o.model || "")))
-    : parts;
+  const onlyCurated = !!f.curated;
+  const base = parts.filter((o) => {
+    if (onlyHealthy && !(o.healthy3d && (o.pins?.length > 0 || /SK 3238\.200/.test(o.model || "")))) {
+      return false;
+    }
+    if (onlyCurated && !o.curated) return false;
+    if (o.cat === "箱体") return false;
+    return true;
+  });
   const group = base.filter((o) => !f.cat || o.cat === f.cat);
   const series = group.filter((o) => !f.brand || o.brand === f.brand);
   return (
@@ -20,6 +26,14 @@ export function Filters({ parts, filtered, f, set, reset }) {
           onChange={(e) => set({ ...f, healthy: e.target.checked })}
         />
         仅显示 3D 健全件（含完整接线点）
+      </label>
+      <label className="healthy-toggle">
+        <input
+          type="checkbox"
+          checked={onlyCurated}
+          onChange={(e) => set({ ...f, curated: e.target.checked })}
+        />
+        仅显示精选核验件（🟢 主流品牌）
       </label>
       {[
         [base, "cat", "类型"],
@@ -81,7 +95,10 @@ const NO_PIN_OK_CATS = new Set(["汇流排", "辅材", "散热温控", "铭牌",
 
 export function match(o, f, q) {
   const onlyHealthy = f.healthy !== false;
+  const onlyCurated = !!f.curated;
   return (
+    (f.cat === "箱体" || o.cat !== "箱体") &&
+    (!onlyCurated || !!o.curated) &&
     (!onlyHealthy ||
       (o.healthy3d &&
         (o.pins?.length > 0 || Boolean(o.mesh) || NO_PIN_OK_CATS.has(o.cat) || /SK 3238\.200/.test(o.model || "")))) &&

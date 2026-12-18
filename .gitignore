@@ -19,3 +19,5 @@ __pycache__/
 library/tmp_*
 Thumbs.db
 .DS_Store
+projects/*.panelmind.json
+!projects/S7_1500_ET200SP_标准控制柜.panelmind.json

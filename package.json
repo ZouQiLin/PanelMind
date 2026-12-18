@@ -12,7 +12,7 @@
   "version": "0.3.0",
   "scripts": {
     "build": "vite build",
-    "test": "node --test tests/route.test.js tests/engineering.test.js"
+    "test": "node --test tests/route.test.js tests/engineering.test.js tests/delivery.test.js"
   },
   "type": "module"
 }

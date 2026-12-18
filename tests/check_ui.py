@@ -32,22 +32,44 @@ with sync_playwright() as pw:
  click('合拢')
  page.wait_for_function("() => !document.querySelector('.toast')",timeout=6000)
  page.screenshot(path='docs/qa/分屏.png')
+ with page.expect_download() as d:click('保存')
+ saved=d.value.path()
+ print(d.value.suggested_filename,saved.stat().st_size)
+ # Double-click an item on mounting plate and verify right PropertyPanel switches to component parameters
+ page.locator('.item').first.dblclick()
+ page.get_by_text('位号（标识）').wait_for()
+ # Collapse and reopen left library panel
+ page.locator('aside h3 button[title*="折叠"]').first.click()
+ page.locator('.lib-pop-tab').wait_for()
+ page.locator('.lib-pop-tab').click()
+ # Verify lazy-loaded tabs, Optimize (24V budget), Project Manager, Terminal, AI/IO, Export Center
  for t in ['3D','原理图','铭牌设计','2D']:
   click(t)
+  if t == '3D':
+   page.get_by_text('导出 3D (.glb)',exact=True).wait_for()
+  if t == '原理图':
+   page.get_by_text('导出整套原理图 PDF (A3 矢量)',exact=True).wait_for()
   print(t, page.locator("canvas:visible").count(),len(page.locator("body").inner_text()))
- for t in ['智能优化','标准回路','端子排','AI/IO成柜','核价/版本','导出']:
+ for t in ['智能优化','标准回路','端子排','AI/IO成柜','导出']:
   click(t)
   print(t,page.locator('h3:visible').all_inner_texts()[-1][:56])
+  if t == '智能优化':
+   page.get_by_text('24V DC 开关电源容量预算校核').wait_for()
+   page.get_by_text('3D 柜门开合动态扫掠干涉检查').first.wait_for()
   page.get_by_text('关闭',exact=True).last.click()
+ page.locator('header button', has_text='工程库').first.click()
+ page.get_by_text('立即保存并生成备份',exact=True).click()
+ page.get_by_text('关闭',exact=True).last.click()
  click('铭牌工作台')
  click('2D')
  click('导出')
  with page.expect_download() as d:click('本柜元器件采购清单 (BOM .csv)')
  print(d.value.suggested_filename,d.value.path().stat().st_size)
+ with page.expect_download() as d:click('号码管打号机清单 (.csv)')
+ print('ferrule', d.value.suggested_filename, d.value.path().stat().st_size)
+ with page.expect_download() as d:click('前柜门开孔矢量图 (.svg)')
+ print('door_svg', d.value.suggested_filename, d.value.path().stat().st_size)
  page.get_by_text('关闭',exact=True).last.click()
- with page.expect_download() as d:click('保存')
- saved=d.value.path()
- print(d.value.suggested_filename,saved.stat().st_size)
  with page.expect_file_chooser() as fc: click('打开')
  fc.value.set_files({'name':'qa.panelmind','mimeType':'application/json','buffer':saved.read_bytes()})
  page.get_by_label('吸附网格').select_option(label='10 mm')
@@ -64,10 +86,13 @@ with sync_playwright() as pw:
  page.set_viewport_size({'width':1440,'height':900})
  page.on("dialog",lambda e:e.accept("QA2") if e.type=="prompt" else e.accept())
  click('导出')
- for t in ['安装板与柜门开孔图 (CAD .dxf)','电气原理图 (CAD .dxf)','本柜元器件采购清单 (BOM .csv)','整项目多柜合并 BOM (.csv)','加工下料与号码管表 (.csv)','核价与对外正式报价单 (.csv)']:
+ for t in ['安装板与柜门开孔图 (CAD .dxf)','电气原理图 (CAD .dxf)','本柜元器件采购清单 (BOM .csv)','整项目多柜合并 BOM (.csv)','加工下料与号码管表 (.csv)','前柜门开孔 CNC 坐标表 (.csv)']:
   with page.expect_download() as d:click(t)
   print(t,d.value.path().stat().st_size)
- with page.expect_popup() as tab:click('全套工程图纸与原理图 (PDF 打印)')
+ with page.expect_popup() as tab:click('⭐ 整柜完整交付图册 (A3 矢量 PDF)')
+ print('delivery_book',tab.value.title(),tab.value.locator("table").count())
+ tab.value.close()
+ with page.expect_popup() as tab:click('全套工程生产包 (BOM/钻孔/下料 PDF)')
  print('report',tab.value.title(),tab.value.locator("table").count())
  tab.value.close()
  page.get_by_text('关闭',exact=True).last.click()

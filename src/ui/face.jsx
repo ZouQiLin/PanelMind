@@ -1,5 +1,29 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { memo, useLayoutEffect, useRef } from "react";
 import { NAMEPLATE_STYLES } from "../outputs/nameplate";
+import { AUX_CONTACT_MODULES } from "../core/engineering";
+
+const PAINT_CACHE = new Map();
+const PAINT_CACHE_LIMIT = 240;
+
+export function paintCacheKey(o, maxPixels = 512) {
+  const needsTag = o.cat === "铭牌" || o.kind === "terminal" || o.cat === "端子" || !o.model;
+  const pinsKey = (o.pins || []).map((x) => x[0]).join(",");
+  return [
+    o.model || "",
+    o.brand || "",
+    o.cat || "",
+    o.name || "",
+    needsTag ? o.tag || "" : "",
+    o.w || 0,
+    o.h || 0,
+    maxPixels,
+    o.auxModule || "",
+    o.plateMeta ? JSON.stringify(o.plateMeta) : "",
+    o.terminalMeta ? JSON.stringify(o.terminalMeta) : "",
+    o.pins?.length || 0,
+    pinsKey,
+  ].join("|");
+}
 
 const BRAND_PALETTE = {
   西门子: { accent: "#009999", dark: "#273136", light: "#eef2f3", text: "#007c80" },
@@ -22,10 +46,38 @@ const BRAND_PALETTE = {
   STEGO: { accent: "#e35205", dark: "#2f353b", light: "#e4e7ea", text: "#c94700" },
 };
 
-export function paint(canvas, o, maxPixels = 1100) {
+export function getPaintedCanvas(o, maxPixels = 512) {
+  const k = paintCacheKey(o, maxPixels);
+  let cv = PAINT_CACHE.get(k);
+  if (cv) {
+    PAINT_CACHE.delete(k);
+    PAINT_CACHE.set(k, cv);
+    return cv;
+  }
+  cv = document.createElement("canvas");
+  drawFaceToCanvas(cv, o, maxPixels);
+  if (PAINT_CACHE.size >= PAINT_CACHE_LIMIT) {
+    const oldest = PAINT_CACHE.keys().next().value;
+    if (oldest !== undefined) PAINT_CACHE.delete(oldest);
+  }
+  PAINT_CACHE.set(k, cv);
+  return cv;
+}
+
+export function paint(canvas, o, maxPixels = 512) {
+  const cached = getPaintedCanvas(o, maxPixels);
+  if (canvas === cached) return;
+  if (canvas.width !== cached.width) canvas.width = cached.width;
+  if (canvas.height !== cached.height) canvas.height = cached.height;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(cached, 0, 0);
+}
+
+function drawFaceToCanvas(canvas, o, maxPixels = 512) {
   const w = Math.max(1, Number(o.w) || 40);
   const h = Math.max(1, Number(o.h) || 60);
-  const ratio = Math.min(6, Math.max(2, maxPixels / Math.max(w, h)));
+  const ratio = Math.min(4, Math.max(2, maxPixels / Math.max(w, h)));
   canvas.width = Math.ceil(w * ratio);
   canvas.height = Math.ceil(h * ratio);
   const c = canvas.getContext("2d");
@@ -53,7 +105,8 @@ export function paint(canvas, o, maxPixels = 1100) {
   }
 
   function rrect(x, y, rw, rh, rad, fill, stroke, lw = 0.4) {
-    const r = Math.min(rad, rw / 2, rh / 2);
+    if (!(rw > 0 && rh > 0)) return;
+    const r = Math.max(0, Math.min(rad, rw / 2, rh / 2));
     c.beginPath();
     c.moveTo(x + r, y);
     c.arcTo(x + rw, y, x + rw, y + rh, r);
@@ -143,6 +196,13 @@ export function paint(canvas, o, maxPixels = 1100) {
     c.fillStyle = g;
     c.beginPath();
     c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  function dot(x, y, r, color = "#fecaca") {
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(x, y, Math.max(0.2, r), 0, Math.PI * 2);
     c.fill();
   }
 
@@ -528,6 +588,26 @@ export function paint(canvas, o, maxPixels = 1100) {
     rrect(w * 0.14, h * 0.72, w * 0.72, 6, 0.8, "#e2e8f0", "#94a3b8", 0.3);
     label("1/L1  3/L2  5/L3  13NO  A1", w / 2, 15.2, 2.1, "#cbd5e1", w - 4, "center");
     label("2/T1  4/T2  6/T3  14NO  A2", w / 2, h - 1.5, 2.1, "#cbd5e1", w - 4, "center");
+    if (o.auxModule && AUX_CONTACT_MODULES[o.auxModule] && o.auxModule !== "none") {
+      const aux = AUX_CONTACT_MODULES[o.auxModule];
+      const ax = 3;
+      const ay = h * 0.27;
+      const aw = w - 6;
+      const ah = h * 0.46;
+      rrect(ax, ay, aw, ah, 1.5, vgrad(0, ay, ah, "#e2e8f0", "#cbd5e1"), "#334155", 0.7);
+      rect(ax + 1, ay + 1, aw - 2, 8.5, "#1e293b");
+      rect(ax + 1, ay + ah - 9.5, aw - 2, 8.5, "#1e293b");
+      const nTop = aux.top.length;
+      for (let i = 0; i < nTop; i++) {
+        const sx = ax + 5 + (nTop === 1 ? (aw - 10) / 2 : (i * (aw - 10)) / (nTop - 1));
+        screw(sx, ay + 5.2, 2.1);
+        screw(sx, ay + ah - 5.2, 2.1);
+        label(aux.top[i], sx, ay + 13.5, 2.2, "#0f172a", aw / Math.max(2, nTop), "center");
+        label(aux.bot[i], sx, ay + ah - 11, 2.2, "#0f172a", aw / Math.max(2, nTop), "center");
+      }
+      rrect(ax + 4, ay + ah * 0.4, aw - 8, ah * 0.22, 1, pal.accent);
+      label(o.auxModule, w / 2, ay + ah * 0.55, 2.8, "#ffffff", aw - 10, "center");
+    }
     return;
   }
 
@@ -914,6 +994,17 @@ export function paint(canvas, o, maxPixels = 1100) {
     }
     drawClamp(w - rightClampW, rightClampW);
 
+    // Physical FBS jumper bridges across adjacent terminal blocks
+    const bridges = Array.isArray(tm?.bridges) ? tm.bridges : [];
+    for (const bi of bridges) {
+      if (bi < 0 || bi >= count - 1) continue;
+      const bx0 = leftClampW + (bi + 0.5) * stepX;
+      const bx1 = bx0 + stepX;
+      rrect(bx0 - 1.2, h * 0.25, stepX + 2.4, 3.2, 0.8, "#ef4444", "#991b1b", 0.35);
+      dot(bx0, h * 0.25 + 1.6, 1.15, "#fecaca");
+      dot(bx1, h * 0.25 + 1.6, 1.15, "#fecaca");
+    }
+
     if (tm?.markerHolder && leftClampW >= 6) {
       rrect(0.8, 2.2, Math.min(w - 2, leftClampW + 4.5), 11, 1, "#f8fafc", "#0f766e", 0.5);
       label(tm.stripTag || o.tag || "X1", (leftClampW + 4.5) / 2 + 0.8, 9.6, 4.4, "#0f172a", leftClampW + 3, "center");
@@ -1256,26 +1347,47 @@ export function paint(canvas, o, maxPixels = 1100) {
   }
 }
 
-export default function Front({ o }) {
-  const ref = useRef();
-  useLayoutEffect(
-    () => paint(ref.current, o),
-    [o.model, o.brand, o.cat, o.name, o.tag, o.w, o.h, o.pins, o.plateMeta, o.terminalMeta],
-  );
-  return <canvas ref={ref} />;
-}
+const Front = memo(
+  function Front({ o }) {
+    const ref = useRef();
+    useLayoutEffect(
+      () => paint(ref.current, o),
+      [o.model, o.brand, o.cat, o.name, o.tag, o.w, o.h, o.pins, o.plateMeta, o.terminalMeta, o.auxModule],
+    );
+    return <canvas ref={ref} />;
+  },
+  (prev, next) => {
+    const a = prev.o;
+    const b = next.o;
+    if (a === b) return true;
+    return (
+      a.model === b.model &&
+      a.brand === b.brand &&
+      a.cat === b.cat &&
+      a.name === b.name &&
+      a.tag === b.tag &&
+      a.w === b.w &&
+      a.h === b.h &&
+      a.pins === b.pins &&
+      a.plateMeta === b.plateMeta &&
+      a.terminalMeta === b.terminalMeta &&
+      a.auxModule === b.auxModule
+    );
+  },
+);
+export default Front;
 
-export function Thumb({ o }) {
+export const Thumb = memo(function Thumb({ o }) {
   const ref = useRef();
   useLayoutEffect(
     () => paint(ref.current, o, 140),
     [o.model, o.brand, o.cat, o.name, o.w, o.h],
   );
   return <canvas ref={ref} className="thumb" />;
-}
+});
 
 // Only remove the light backdrop connected to the edges at display time.
-export function Photo({ src }) {
+export const Photo = memo(function Photo({ src }) {
   const ref = useRef();
   useLayoutEffect(() => {
     let active = true;
@@ -1340,4 +1452,4 @@ export function Photo({ src }) {
     };
   }, [src]);
   return <canvas ref={ref} />;
-}
+});

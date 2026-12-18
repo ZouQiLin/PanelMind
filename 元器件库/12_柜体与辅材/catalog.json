@@ -34,7 +34,8 @@
         "下",
         12
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "RITTAL.SK3240-100",
@@ -70,7 +71,8 @@
         "下",
         15
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "RITTAL.SK3238-200",
@@ -99,7 +101,8 @@
         "下",
         16
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "STEGO.KTO011",
@@ -222,7 +225,8 @@
         "左",
         16
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "CHINT.AC30-16A",
@@ -273,7 +277,8 @@
     "mount": "rail",
     "pinSource": "已定义",
     "source": "Phoenix EW 35 (9×45×32mm)",
-    "pins": []
+    "pins": [],
+    "curated": true
   },
   {
     "id": "CHINT.DIN-SOCK-10A",
@@ -352,7 +357,8 @@
         "下",
         18
       ]
-    ]
+    ],
+    "curated": true
   },
   {
     "id": "GENERIC.M25-GLAND",

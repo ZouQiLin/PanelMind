@@ -78,6 +78,15 @@ function makeTerminalLabels(count, startNo, presetType) {
       i < pwr.length ? pwr[i] : String(startNo + i - pwr.length),
     );
   }
+  if (presetType === "dc24") {
+    const dc = ["24V", "24V", "24V", "24V", "0V", "0V", "0V", "0V"];
+    return Array.from({ length: count }, (_, i) =>
+      i < dc.length ? dc[i] : String(startNo + i - dc.length),
+    );
+  }
+  if (presetType === "pe") {
+    return Array.from({ length: count }, (_, i) => `PE${startNo + i}`);
+  }
   if (presetType === "io") {
     const io = ["24V", "0V"];
     return Array.from({ length: count }, (_, i) =>
@@ -108,6 +117,12 @@ export function buildTerminalStrip(cfg = {}) {
   const d = Number(cfg.d) || series.d || 48;
 
   const labels = makeTerminalLabels(count, startNo, presetType);
+  const rawBridges = Array.isArray(cfg.bridges)
+    ? cfg.bridges
+    : presetType === "dc24"
+      ? [0, 1, 2, 4, 5, 6]
+      : [];
+  const bridges = [...new Set(rawBridges.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 0 && n < count - 1))].sort((a, b) => a - b);
   const pins = [];
   for (let i = 0; i < count; i++) {
     const cx = r1(leftClampW + (i + 0.5) * pitch);
@@ -156,6 +171,25 @@ export function buildTerminalStrip(cfg = {}) {
       colorMode,
       presetType,
       labels,
+      bridges,
+    },
+  };
+}
+
+export function toggleTerminalBridge(existingItem, bridgeIdx) {
+  if (!existingItem) return existingItem;
+  const tm = existingItem.terminalMeta || {};
+  const count = tm.count || Math.max(1, Math.round((existingItem.pins?.length || 2) / 2));
+  if (bridgeIdx < 0 || bridgeIdx >= count - 1) return existingItem;
+  const prev = Array.isArray(tm.bridges) ? tm.bridges : [];
+  const next = prev.includes(bridgeIdx)
+    ? prev.filter((b) => b !== bridgeIdx)
+    : [...prev, bridgeIdx].sort((a, b) => a - b);
+  return {
+    ...existingItem,
+    terminalMeta: {
+      ...tm,
+      bridges: next,
     },
   };
 }
@@ -193,6 +227,7 @@ export function resizeTerminalStrip(existingItem, patchCfg = {}) {
     tag: patchCfg.tag ?? prevMeta.stripTag ?? existingItem.tag ?? "X1",
     presetType: patchCfg.presetType ?? prevMeta.presetType ?? "generic",
     colorMode: patchCfg.colorMode ?? prevMeta.colorMode,
+    bridges: patchCfg.bridges ?? prevMeta.bridges ?? [],
   });
 
   return {

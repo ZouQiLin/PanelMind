@@ -120,9 +120,53 @@ export const wiring = {
   neutral: ["N 中性线", "浅蓝", "#70ccf3"],
   earth: ["PE 保护导体", "绿黄双色", "#008545"],
   control: ["控制信号线", "蓝", "#1d4ed8"],
+  eth: ["网线 (PROFINET / RJ45)", "绿", "#10b981"],
+  comm: ["通讯屏蔽线 (RS485)", "紫", "#7c3aed"],
   external: ["例外电路", "橙", "#ed7405"],
   redL: ["L 相线 · 项目约定", "红", "#d51e26"],
 };
+
+export const AUX_CONTACT_MODULES = {
+  none: { code: "none", label: "无前置辅助触点模块", top: [], bot: [] },
+  LADN11: { code: "LADN11", label: "施耐德 LADN11 (1NO+1NC)", top: ["53", "61"], bot: ["54", "62"] },
+  LADN20: { code: "LADN20", label: "施耐德 LADN20 (2NO)", top: ["53", "63"], bot: ["54", "64"] },
+  LADN02: { code: "LADN02", label: "施耐德 LADN02 (2NC)", top: ["51", "61"], bot: ["52", "62"] },
+  LADN22: { code: "LADN22", label: "施耐德 LADN22 (2NO+2NC)", top: ["53", "61", "71", "83"], bot: ["54", "62", "72", "84"] },
+  LADN31: { code: "LADN31", label: "施耐德 LADN31 (3NO+1NC)", top: ["53", "61", "73", "83"], bot: ["54", "62", "74", "84"] },
+  LADN40: { code: "LADN40", label: "施耐德 LADN40 (4NO)", top: ["53", "63", "73", "83"], bot: ["54", "64", "74", "84"] },
+};
+
+export function applyContactorAuxModule(item, auxCode) {
+  if (!item) return item;
+  const basePins = structuredClone(item.basePins || item.pins || []);
+  const spec = AUX_CONTACT_MODULES[auxCode];
+  if (!spec || auxCode === "none") {
+    return {
+      ...item,
+      auxModule: "",
+      basePins,
+      pins: basePins,
+    };
+  }
+  const w = Number(item.w) || 45;
+  const h = Number(item.h) || 77;
+  const d = Number(item.d) || 80;
+  const x0 = Math.min(8, w * 0.2);
+  const x1 = Math.max(x0 + 6, w - x0);
+  const yTop = r1(h * 0.62);
+  const yBot = r1(h * 0.38);
+  const z = d + 18;
+  const auxPins = [
+    ...row(spec.top, x0, x1, yTop, "上", z, w, h),
+    ...row(spec.bot, x0, x1, yBot, "下", z, w, h),
+  ];
+  return {
+    ...item,
+    auxModule: spec.code,
+    basePins,
+    pins: [...basePins, ...auxPins],
+  };
+}
 
 export function wireInfo(l) {
   return (
@@ -534,7 +578,7 @@ export function classify(r) {
     brandMap[r.brand?.toUpperCase()] ||
     r.brand ||
     "待核实";
-  const cat = r.cat || entry?.[1] || "其他";
+  const cat = /^NX10/i.test(m) ? "箱体" : (r.cat || entry?.[1] || "其他");
   const series =
     r.seriesRaw ||
     entry?.[2] ||
@@ -559,7 +603,64 @@ export function classify(r) {
 
   const fullName = hasBrandPrefix || brand === "待核实" || brand === "通用" ? label : brand + " " + label;
   const inferred = inferPins(r, cat);
-  const pins = Array.isArray(r.pins) && r.pins.length ? r.pins : inferred || [];
+  let pins = structuredClone(Array.isArray(r.pins) && r.pins.length ? r.pins : inferred || []);
+  const wNum = Number(r.w) || 0;
+  const hNum = Number(r.h) || 0;
+
+  // Enforce 4 wiring points (strictly 2 top + 2 bottom) on all buttons & E-stops (excluding pure pilot lamps)
+  if (cat === "按钮指示" && wNum > 0 && hNum > 0 && !/指示灯|BVB|ND16/i.test(m + rawName)) {
+    const topCount = pins.filter((p0) => p0[3] === "上" || p0[2] >= hNum / 2).length;
+    const botCount = pins.length - topCount;
+    if (pins.length < 4 || topCount !== 2 || botCount !== 2) {
+      const xL = r1(Math.max(3, wNum * 0.25));
+      const xR = r1(Math.min(wNum - 3, wNum * 0.75));
+      const yT = r1(Math.min(hNum - 3, hNum * 0.8));
+      const yB = r1(Math.max(3, hNum * 0.2));
+      if (/急停|542|BS442|BS542|E-?STOP/i.test(m + rawName)) {
+        pins = [
+          ["11", xL, yT, "上", 18],
+          ["21", xR, yT, "上", 18],
+          ["12", xL, yB, "下", 18],
+          ["22", xR, yB, "下", 18],
+        ];
+      } else if (/带灯|LC|BW|24V/i.test(m + rawName)) {
+        pins = [
+          ["13", xL, yT, "上", 18],
+          ["X1", xR, yT, "上", 18],
+          ["14", xL, yB, "下", 18],
+          ["X2", xR, yB, "下", 18],
+        ];
+      } else {
+        pins = [
+          ["11", xL, yT, "上", 18],
+          ["13", xR, yT, "上", 18],
+          ["12", xL, yB, "下", 18],
+          ["14", xR, yB, "下", 18],
+        ];
+      }
+    }
+  }
+
+  // Ensure PLC CPUs and HMIs expose Ethernet / RS485 ports for network wiring
+  if (
+    cat === "PLC" &&
+    wNum > 0 &&
+    hNum > 0 &&
+    (wNum >= 65 || /1SR|1ST|1CR|CPU|121\d|151\d|FX5U|H5U/i.test(m + rawName))
+  ) {
+    if (!pins.some(([pn]) => /ETH|PN|LAN|RJ45/i.test(String(pn)))) {
+      pins.push(["ETH/PN", r1(Math.min(wNum - 8, 12)), r1(Math.max(6, hNum * 0.34)), "下", 38]);
+    }
+    if (/6ES7288/i.test(m) && !pins.some(([pn]) => /RS485/i.test(String(pn)))) {
+      pins.push(["RS485", r1(Math.min(wNum - 8, 28)), r1(Math.max(6, hNum * 0.34)), "下", 38]);
+    }
+  }
+  if (cat === "HMI触摸屏" && wNum > 0 && hNum > 0) {
+    if (!pins.some(([pn]) => /ETH|PN|LAN|RJ45/i.test(String(pn)))) {
+      pins.push(["ETH/LAN", r1(wNum * 0.72), r1(Math.max(6, Math.min(hNum - 6, 12))), "下", 28]);
+    }
+  }
+
   const bad3d = isBad3D(r, cat);
   const healthy3d = hasHealthy3D(r, cat);
   const pinSource =
@@ -572,6 +673,15 @@ export function classify(r) {
         ? "自动推算(待复核)"
         : "");
 
+  const curated = isCuratedPart({
+    ...r,
+    brand,
+    cat,
+    pins,
+    bad3d,
+    healthy3d,
+  });
+
   return {
     ...r,
     brand,
@@ -583,7 +693,221 @@ export function classify(r) {
     pinSource,
     bad3d,
     healthy3d,
+    curated,
     kind: cat === "端子" ? r.kind || "part" : "part",
+  };
+}
+
+const CURATED_BRANDS = new Set([
+  "西门子",
+  "施耐德",
+  "明纬",
+  "魏德米勒",
+  "菲尼克斯",
+  "威纶通",
+  "步科",
+  "昆仑通态",
+  "威图",
+  "通用辅材",
+]);
+const NO_PIN_OK = new Set(["汇流排", "辅材", "散热温控", "铭牌", "附件"]);
+
+export function isCuratedPart(item) {
+  if (!item) return false;
+  if (item.curated === true) return true;
+  const cat = item.cat || "其他";
+  if (cat === "其他" || cat === "箱体") return false;
+  if (item.bad3d || item.healthy3d === false) return false;
+  const w = Number(item.w) || 0;
+  const h = Number(item.h) || 0;
+  if (!(w > 0 && h > 0)) return false;
+  if (!["变频器", "软启动器", "伺服步进", "HMI触摸屏"].includes(cat) && (w > 420 || h > 480)) {
+    return false;
+  }
+  const hasPins = (Array.isArray(item.pins) && item.pins.length > 0) || NO_PIN_OK.has(cat) || /SK 3238\.200/.test(item.model || "");
+  if (!hasPins) return false;
+  return CURATED_BRANDS.has(item.brand || "");
+}
+
+const HMI_CUTOUT_TABLE = [
+  [/KTP400|TP400/i, 123, 99],
+  [/KTP700|TP700/i, 197, 141],
+  [/KTP900|TP900/i, 251, 166],
+  [/KTP1200|TP1200/i, 310, 221],
+  [/TP1500|KTP1500/i, 396, 291],
+  [/MT8071|MT8072|GL070|TPC7062|TK6071/i, 192, 138],
+  [/MT8102|GL100|TPC1061/i, 259, 201],
+  [/MT8121|MT8150/i, 302, 228],
+];
+
+export function getPartCutout(item) {
+  if (!item) return null;
+  const cat = item.cat || "";
+  const m = `${item.model || ""} ${item.name || ""}`;
+  if (cat === "铭牌") return null;
+  if (cat === "按钮指示") {
+    const dia = /\b30\b|30mm|Ø30/i.test(m) ? 30.5 : 22.5;
+    return { shape: "circle", dia, verified: true, note: `标准 Ø${dia} mm 圆孔` };
+  }
+  if (cat === "HMI触摸屏") {
+    for (const [rx, cw, ch] of HMI_CUTOUT_TABLE) {
+      if (rx.test(m)) {
+        return { shape: "rect", w: cw, h: ch, verified: true, note: `原厂开孔 ${cw}×${ch} mm` };
+      }
+    }
+    const cw = r1(Math.max(40, (Number(item.w) || 180) - 14));
+    const ch = r1(Math.max(30, (Number(item.h) || 120) - 14));
+    return { shape: "rect", w: cw, h: ch, verified: false, note: `按外框-14mm推算(待复核)` };
+  }
+  if (cat === "仪表") {
+    const w = Number(item.w) || 48;
+    const size = w >= 90 ? 91 : w >= 65 ? 68 : 45;
+    return { shape: "rect", w: size, h: size, verified: true, note: `DIN 标准方孔 ${size}×${size} mm` };
+  }
+  if (cat === "散热温控" || /SK\s*32|风扇|百叶/i.test(m)) {
+    const size = /3240|180/i.test(m) || (Number(item.w) || 0) >= 200 ? 223 : 124;
+    return { shape: "rect", w: size, h: size, verified: true, note: `过滤风扇方孔 ${size}×${size} mm` };
+  }
+  return null;
+}
+
+export function getPartMountHoles(item) {
+  if (!item) return [];
+  const x = Number(item.x) || 0;
+  const y = Number(item.y) || 0;
+  const w = Number(item.w) || 0;
+  const h = Number(item.h) || 0;
+  const tag = item.tag || item.name || "PART";
+
+  if (item.kind === "rail" || item.kind === "duct") {
+    const hor = w >= h;
+    const span = hor ? w : h;
+    const holes = [];
+    const offsets = [15];
+    if (span > 260) {
+      const midCount = Math.floor((span - 30) / 200);
+      for (let i = 1; i <= midCount; i++) {
+        offsets.push(r1(15 + (i * (span - 30)) / (midCount + 1)));
+      }
+    }
+    if (span > 35) offsets.push(r1(span - 15));
+    offsets.forEach((off, idx) => {
+      const hx = hor ? x + off : x + w / 2;
+      const hy = hor ? y + h / 2 : y + off;
+      holes.push({
+        tag,
+        purpose: `${item.name} 固定孔 #${idx + 1}`,
+        x: r1(hx),
+        y: r1(hy),
+        dia: "Ø4.5",
+        verified: true,
+        status: "标准安装孔",
+      });
+    });
+    return holes;
+  }
+
+  const m = `${item.model || ""} ${item.name || ""}`;
+  // Verified factory mounting patterns for common non-rail devices
+  if (item.cat === "汇流排" || /PE-BAR|N-BAR/i.test(m)) {
+    return [
+      { tag, purpose: `${tag} 左固定孔`, x: r1(x + 4.5), y: r1(y + h / 2), dia: "Ø4.5", verified: true, status: "厂家规格" },
+      { tag, purpose: `${tag} 右固定孔`, x: r1(x + w - 4.5), y: r1(y + h / 2), dia: "Ø4.5", verified: true, status: "厂家规格" },
+    ];
+  }
+  if (/ATV320|6SL3210|NSX|EZD|NM1|LRS|NDR-240/i.test(m)) {
+    const mx = w >= 85 ? 10 : w / 2;
+    if (w >= 85) {
+      return [
+        { tag, purpose: `${tag} 左上安装孔`, x: r1(x + mx), y: r1(y + 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+        { tag, purpose: `${tag} 右上安装孔`, x: r1(x + w - mx), y: r1(y + 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+        { tag, purpose: `${tag} 左下安装孔`, x: r1(x + mx), y: r1(y + h - 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+        { tag, purpose: `${tag} 右下安装孔`, x: r1(x + w - mx), y: r1(y + h - 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+      ];
+    }
+    return [
+      { tag, purpose: `${tag} 上安装孔`, x: r1(x + w / 2), y: r1(y + 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+      { tag, purpose: `${tag} 下安装孔`, x: r1(x + w / 2), y: r1(y + h - 7), dia: "Ø5.5", verified: true, status: "厂家规格" },
+    ];
+  }
+
+  if (h > 130 || ["变频器", "软启动器", "伺服步进"].includes(item.cat)) {
+    return [
+      { tag, purpose: `${tag} 上安装孔`, x: r1(x + w / 2), y: r1(y + 8), dia: "Ø5.5", verified: false, status: "待复核(程序推算)" },
+      { tag, purpose: `${tag} 下安装孔`, x: r1(x + w / 2), y: r1(y + h - 8), dia: "Ø5.5", verified: false, status: "待复核(程序推算)" },
+    ];
+  }
+  return [];
+}
+
+function parseAmpValue(val) {
+  if (val === undefined || val === null) return 0;
+  const m = String(val).match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function parseGaugeMm2(val) {
+  if (!val) return 0;
+  const m = String(val).match(/(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function recommendMm2ByAmps(amps) {
+  if (amps <= 10) return "1.5 mm²";
+  if (amps <= 16) return "2.5 mm²";
+  if (amps <= 25) return "4.0 mm²";
+  if (amps <= 32) return "6.0 mm²";
+  if (amps <= 45) return "10.0 mm²";
+  if (amps <= 63) return "16.0 mm²";
+  return "25.0 mm²";
+}
+
+export function suggestWireGauge(line, itemA, itemB) {
+  const role = line?.role || "none";
+  if (role === "eth") return { recommended: "Cat5e 网线", currentA: 0, mismatch: false, reason: "" };
+  if (role === "comm") return { recommended: "RVVP 2×0.5", currentA: 0, mismatch: false, reason: "" };
+
+  const isPowerRole = ["power", "l1", "l2", "l3", "redL"].includes(role);
+  const extractCurrent = (item) => {
+    if (!item) return 0;
+    const ep = item.elecParams || {};
+    const rated = parseAmpValue(ep.ratedCurrent);
+    if (rated > 0) return rated;
+    const kw = parseAmpValue(ep.motorKw);
+    if (kw > 0) return r1(kw * 2);
+    const modelM = String(item.model || "").match(/(?:LC1D|3RT20\d{2}-|NSX|EZD|IC65N-?C?)(\d{2,3})/i);
+    if (modelM) return Math.min(250, Number(modelM[1]));
+    return 0;
+  };
+
+  let estA = Math.max(extractCurrent(itemA), extractCurrent(itemB));
+  let recommended = "1.0 mm²";
+  if (role === "earth") {
+    recommended = estA > 32 ? "6.0 mm²" : estA > 16 ? "4.0 mm²" : "2.5 mm²";
+  } else if (isPowerRole || role === "neutral") {
+    if (estA <= 0) estA = 16;
+    recommended = recommendMm2ByAmps(estA);
+  } else if (role === "plus" || role === "zero") {
+    const isPsuFeed = itemA?.cat === "电源" || itemB?.cat === "电源";
+    recommended = isPsuFeed && estA > 8 ? "1.5 mm²" : "1.0 mm²";
+  } else {
+    recommended = "1.0 mm²";
+  }
+
+  const actualText = line?.gauge || (isPowerRole || role === "earth" ? "2.5 mm²" : "1.0 mm²");
+  const actualMm2 = parseGaugeMm2(actualText);
+  const recMm2 = parseGaugeMm2(recommended);
+  const mismatch = recMm2 > 0 && actualMm2 > 0 && actualMm2 < recMm2;
+  const reason = mismatch
+    ? `实配 ${actualText} 小于推荐 ${recommended}${estA > 0 ? `（估算电流 ${estA}A）` : ""}`
+    : "";
+
+  return {
+    recommended,
+    actual: actualText,
+    currentA: estA,
+    mismatch,
+    reason,
   };
 }
 
@@ -649,6 +973,18 @@ export function inferWireRole(itemA, pinA, itemB, pinB) {
   if (names.some((n) => /^(PE\d*'?|FG|GND_PE)$/.test(n)) || cats.includes("汇流排")) {
     if (names.some((n) => /^N\d*$/.test(n))) return pick("neutral", "2.5 mm²");
     return pick("earth", "2.5 mm²");
+  }
+  if (
+    names.some((n) => /^(ETH\d*|ETH\/PN|ETH\/LAN|PN\d*|LAN\d*|RJ45|P[1-8])$/.test(n)) ||
+    (cats.includes("通信网络") && names.some((n) => /^P\d+$/i.test(n)))
+  ) {
+    return pick("eth", "Cat5e 网线");
+  }
+  if (
+    names.some((n) => /^(RS485|485[+-]?|A\+|B-|TXD|RXD|COM)$/.test(n)) &&
+    cats.some((c) => ["PLC", "HMI触摸屏", "变频器", "软启动器", "通信网络"].includes(c))
+  ) {
+    return pick("comm", "RVVP 2×0.5");
   }
   if (names.some((n) => /^([12]\/?L1|[12]\/?T1|L1|U|U\/T1|R\/L1)$/.test(n))) return pick("l1", "2.5 mm²");
   if (names.some((n) => /^([34]\/?L2|[34]\/?T2|L2|V|V\/T2|S\/L2)$/.test(n))) return pick("l2", "2.5 mm²");

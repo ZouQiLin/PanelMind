@@ -22,7 +22,7 @@ function isPowerRole(role) {
 }
 
 function isSignalRole(role) {
-  return role === "plus" || role === "zero";
+  return role === "plus" || role === "zero" || role === "eth" || role === "comm";
 }
 
 function ductCompatible(d, role) {
@@ -33,133 +33,167 @@ function ductCompatible(d, role) {
   return true;
 }
 
-function network(items, lane, role = "none", strictSegregation = false) {
-  const ducts = items
-    .filter((o) => o.kind === "duct" && (!strictSegregation || ductCompatible(o, role)))
-    .map((d) => {
-      const h = d.w >= d.h;
-      return {
-        ...d,
-        hor: h,
-        c:
-          (h ? d.y + d.h / 2 : d.x + d.w / 2) +
-          lane * Math.min(1, Math.min(d.w, d.h) / 16),
-        nodes: [],
-      };
-    });
-  const graph = new Map();
+function buildBaseNetwork(faceDucts, lane) {
+  const ducts = faceDucts.map((d) => {
+    const h = d.w >= d.h;
+    return {
+      ...d,
+      hor: h,
+      c:
+        (h ? d.y + d.h / 2 : d.x + d.w / 2) +
+        lane * Math.min(1, Math.min(d.w, d.h) / 16),
+      baseNodeIdxs: [],
+    };
+  });
+  const idToIdx = new Map();
+  const basePts = [];
+  const baseAdj = [];
   function node(x, y) {
     const id = x + "," + y;
-    if (!graph.has(id)) graph.set(id, { pt: [x, y], edges: [] });
-    return graph.get(id);
+    let idx = idToIdx.get(id);
+    if (idx === undefined) {
+      idx = basePts.length;
+      idToIdx.set(id, idx);
+      basePts.push([x, y]);
+      baseAdj.push([]);
+    }
+    return idx;
   }
   function link(a, b) {
-    a.edges.push(b);
-    b.edges.push(a);
+    baseAdj[a].push(b);
+    baseAdj[b].push(a);
   }
-  for (let i = 0; i < ducts.length; i++)
-    for (const a of ducts.slice(i + 1)) {
-      const b = ducts[i],
-        dx = overlap(a, b),
-        dy = yover(a, b);
+  for (let i = 0; i < ducts.length; i++) {
+    for (let k = i + 1; k < ducts.length; k++) {
+      const a = ducts[k];
+      const b = ducts[i];
+      const dx = overlap(a, b);
+      const dy = yover(a, b);
       if (dx < 0 || dy < 0 || (!dx && !dy)) continue;
       if (a.hor !== b.hor) {
-        const h = a.hor ? a : b,
-          v = a.hor ? b : a;
-        const x = v.c,
-          y = h.c,
-          xx = Math.max(h.x, Math.min(h.x + h.w, x)),
-          yy = Math.max(v.y, Math.min(v.y + v.h, y));
+        const h = a.hor ? a : b;
+        const v = a.hor ? b : a;
+        const x = v.c;
+        const y = h.c;
+        const xx = Math.max(h.x, Math.min(h.x + h.w, x));
+        const yy = Math.max(v.y, Math.min(v.y + v.h, y));
         if (xx !== x && yy !== y) {
-          const n = node(xx, yy),
-            j = node(xx, y),
-            k = node(x, yy);
-          h.nodes.push(j);
-          v.nodes.push(k);
+          const n = node(xx, yy);
+          const j = node(xx, y);
+          const m = node(x, yy);
+          h.baseNodeIdxs.push(j);
+          v.baseNodeIdxs.push(m);
           link(j, n);
-          link(n, k);
+          link(n, m);
         } else {
           const j = node(x, y);
-          h.nodes.push(j);
-          v.nodes.push(j);
+          h.baseNodeIdxs.push(j);
+          v.baseNodeIdxs.push(j);
         }
       } else {
         const q = a.hor
           ? Math.max(a.x, b.x) + dx / 2
           : Math.max(a.y, b.y) + dy / 2;
-        const j = a.hor ? node(q, a.c) : node(a.c, q),
-          k = a.hor ? node(q, b.c) : node(b.c, q);
-        a.nodes.push(j);
-        b.nodes.push(k);
-        link(j, k);
+        const j = a.hor ? node(q, a.c) : node(a.c, q);
+        const m = a.hor ? node(q, b.c) : node(b.c, q);
+        a.baseNodeIdxs.push(j);
+        b.baseNodeIdxs.push(m);
+        link(j, m);
       }
     }
+  }
+  return { ducts, idToIdx, basePts, baseAdj };
+}
+
+function makeQuerySolver(base, realItems) {
+  const { ducts: baseDucts, idToIdx: baseIdToIdx, basePts, baseAdj } = base;
+  const nodes = basePts.map((pt) => ({ pt, edges: [], cost: Infinity, prev: null }));
+  for (let i = 0; i < baseAdj.length; i++) {
+    const e = nodes[i].edges;
+    const adj = baseAdj[i];
+    for (let j = 0; j < adj.length; j++) e.push(nodes[adj[j]]);
+  }
+  const idToNode = new Map();
+  for (const [id, idx] of baseIdToIdx.entries()) idToNode.set(id, nodes[idx]);
+
+  const ducts = baseDucts.map((d) => ({
+    ...d,
+    nodes: d.baseNodeIdxs.map((idx) => nodes[idx]),
+  }));
+
+  function node(x, y) {
+    const id = x + "," + y;
+    let n = idToNode.get(id);
+    if (!n) {
+      n = { pt: [x, y], edges: [], cost: Infinity, prev: null };
+      idToNode.set(id, n);
+    }
+    return n;
+  }
+  function link(a, b) {
+    a.edges.push(b);
+    b.edges.push(a);
+  }
   function tap(o, i) {
-    const [, px, py, dir] = o.pins[i],
-      x = o.x + px,
-      y = o.y + o.h - py;
-    const side = dir || (py >= o.h / 2 ? "上" : "下"),
-      vertical = ["上", "下"].includes(side),
-      sign = ["上", "左"].includes(side) ? -1 : 1;
-    const d = ducts
-      .filter(
-        (d) =>
-          d.hor === vertical &&
-          (vertical
-            ? x >= d.x && x <= d.x + d.w && sign * (d.c - y) > 0
-            : y >= d.y && y <= d.y + d.h && sign * (d.c - x) > 0),
-      )
-      .sort((a, b) => sign * (a.c - b.c))[0];
-    if (!d) return null;
-    const j = vertical ? node(x, d.c) : node(d.c, y);
+    const [, px, py, dir] = o.pins[i];
+    const x = o.x + px;
+    const y = o.y + o.h - py;
+    const side = dir || (py >= o.h / 2 ? "上" : "下");
+    const vertical = side === "上" || side === "下";
+    const sign = side === "上" || side === "左" ? -1 : 1;
+    let bestD = null;
+    let bestMetric = Infinity;
+    for (let di = 0; di < ducts.length; di++) {
+      const d = ducts[di];
+      if (d.hor !== vertical) continue;
+      if (vertical ? (x < d.x || x > d.x + d.w || sign * (d.c - y) <= 0) : (y < d.y || y > d.y + d.h || sign * (d.c - x) <= 0)) continue;
+      const metric = sign * d.c;
+      if (metric < bestMetric) {
+        bestMetric = metric;
+        bestD = d;
+      }
+    }
+    if (!bestD) return null;
+    const j = vertical ? node(x, bestD.c) : node(bestD.c, y);
     const seg = {
       x: Math.min(x, j.pt[0]),
       y: Math.min(y, j.pt[1]),
       w: Math.abs(x - j.pt[0]),
       h: Math.abs(y - j.pt[1]),
     };
-    if (
-      items.some(
-        (b) => b !== o && real(b) && overlap(seg, b) >= 0 && yover(seg, b) >= 0,
-      )
-    )
-      return null;
-    d.nodes.push(j);
+    for (let ri = 0; ri < realItems.length; ri++) {
+      const b = realItems[ri];
+      if (b !== o && overlap(seg, b) >= 0 && yover(seg, b) >= 0) return null;
+    }
+    bestD.nodes.push(j);
     return { j, pt: [x, y] };
   }
 
-  function routeToPoint(o, i, targetPt) {
-    const A = tap(o, i);
-    if (!A) return null;
-    const vertDuct = ducts
-      .filter((d) => !d.hor)
-      .sort((a, b) => Math.abs(a.c - targetPt[0]) - Math.abs(b.c - targetPt[0]))[0];
-    const nearDuct = vertDuct || ducts[0];
-    if (!nearDuct) return null;
-    const tx = nearDuct.hor ? Math.max(nearDuct.x, Math.min(nearDuct.x + nearDuct.w, targetPt[0])) : nearDuct.c;
-    const ty = nearDuct.hor ? nearDuct.c : Math.max(nearDuct.y, Math.min(nearDuct.y + nearDuct.h, targetPt[1]));
-    const exitNode = node(tx, ty);
-    nearDuct.nodes.push(exitNode);
-
-    for (const d of ducts) {
+  function finalizeAndRun(startNode, targetNode, startPt, endPt) {
+    for (let di = 0; di < ducts.length; di++) {
+      const d = ducts[di];
+      if (d.nodes.length < 2) continue;
       const axis = d.hor ? 0 : 1;
       d.nodes.sort((a, b) => a.pt[axis] - b.pt[axis]);
-      d.nodes.slice(1).forEach((j, idx) => link(j, d.nodes[idx]));
+      for (let ni = 1; ni < d.nodes.length; ni++) link(d.nodes[ni], d.nodes[ni - 1]);
     }
-
-    const queue = new Set([A.j]);
-    A.j.cost = 0;
+    const queue = new Set([startNode]);
+    startNode.cost = 0;
     while (queue.size) {
-      const cur = [...queue].reduce((x, y) => (x.cost < y.cost ? x : y));
-      queue.delete(cur);
-      if (cur === exitNode) {
-        let path = [targetPt];
-        for (let n = cur; n; n = n.prev) path.unshift(n.pt);
-        return [A.pt, ...path];
+      let cur = null;
+      for (const qn of queue) {
+        if (!cur || qn.cost < cur.cost) cur = qn;
       }
-      for (const n of cur.edges) {
-        let cost = cur.cost + dist(cur.pt, n.pt);
-        if (cost < (n.cost ?? Infinity)) {
+      queue.delete(cur);
+      if (cur === targetNode) {
+        const path = [endPt];
+        for (let n = cur; n; n = n.prev) path.unshift(n.pt);
+        return [startPt, ...path];
+      }
+      for (let ei = 0; ei < cur.edges.length; ei++) {
+        const n = cur.edges[ei];
+        const cost = cur.cost + dist(cur.pt, n.pt);
+        if (cost < n.cost) {
           n.cost = cost;
           n.prev = cur;
           queue.add(n);
@@ -169,39 +203,38 @@ function network(items, lane, role = "none", strictSegregation = false) {
     return null;
   }
 
-  const solve = (a, b) => {
-    if (!a || !b) return null;
-    const A = tap(...a),
-      B = tap(...b);
-    if (!A || !B) return null;
-    for (const d of ducts) {
-      const axis = d.hor ? 0 : 1;
-      d.nodes.sort((a, b) => a.pt[axis] - b.pt[axis]);
-      d.nodes.slice(1).forEach((j, i) => link(j, d.nodes[i]));
-    }
-    const queue = new Set([A.j]);
-    A.j.cost = 0;
-    while (queue.size) {
-      const cur = [...queue].reduce((x, y) => (x.cost < y.cost ? x : y));
-      queue.delete(cur);
-      if (cur === B.j) {
-        let path = [B.pt];
-        for (let n = cur; n; n = n.prev) path.unshift(n.pt);
-        return [A.pt, ...path];
-      }
-      for (const n of cur.edges) {
-        let cost = cur.cost + dist(cur.pt, n.pt);
-        if (cost < (n.cost ?? Infinity)) {
-          n.cost = cost;
-          n.prev = cur;
-          queue.add(n);
+  return {
+    solve(a, b) {
+      if (!a || !b) return null;
+      const A = tap(...a);
+      const B = tap(...b);
+      if (!A || !B) return null;
+      return finalizeAndRun(A.j, B.j, A.pt, B.pt);
+    },
+    routeToPoint(o, i, targetPt) {
+      const A = tap(o, i);
+      if (!A) return null;
+      let nearDuct = null;
+      let bestVertDist = Infinity;
+      for (let di = 0; di < ducts.length; di++) {
+        const d = ducts[di];
+        if (!d.hor) {
+          const dv = Math.abs(d.c - targetPt[0]);
+          if (dv < bestVertDist) {
+            bestVertDist = dv;
+            nearDuct = d;
+          }
         }
       }
-    }
-    return null;
+      if (!nearDuct) nearDuct = ducts[0];
+      if (!nearDuct) return null;
+      const tx = nearDuct.hor ? Math.max(nearDuct.x, Math.min(nearDuct.x + nearDuct.w, targetPt[0])) : nearDuct.c;
+      const ty = nearDuct.hor ? nearDuct.c : Math.max(nearDuct.y, Math.min(nearDuct.y + nearDuct.h, targetPt[1]));
+      const exitNode = node(tx, ty);
+      nearDuct.nodes.push(exitNode);
+      return finalizeAndRun(A.j, exitNode, A.pt, targetPt);
+    },
   };
-  solve.routeToPoint = routeToPoint;
-  return solve;
 }
 
 export function checkDoorCollision(p) {
@@ -346,6 +379,68 @@ export function inspect(p) {
         )
           issues.push(o.tag + " 与 " + b.tag + " 重叠");
   }
+  // Compute ONE unified hinge bundle Y for ALL cross-door wires (single protective sleeve entry)
+  const crossDoorItems = p.lines
+    .map((l) => [byKey.get(l.a.key), byKey.get(l.b.key)])
+    .filter(([a, b]) => a && b && ((a.face === 0 && b.face === 1) || (a.face === 1 && b.face === 0)));
+  const bundledHingeY = (() => {
+    const fallback = Math.round((p.h || 500) * 0.55);
+    if (!crossDoorItems.length) return fallback;
+    const sumY = crossDoorItems.reduce((s, [a, b]) => {
+      const doorObj = a.face === 1 ? a : b;
+      return s + (doorObj.y + doorObj.h / 2);
+    }, 0);
+    const avg = sumY / crossDoorItems.length;
+    const lo = Math.min(fallback, Math.max(70, (p.h || 500) * 0.22));
+    const hi = Math.max(fallback, Math.min((p.h || 500) - 70, (p.h || 500) * 0.78));
+    return Math.round(Math.max(lo, Math.min(hi, avg)) * 10) / 10;
+  })();
+
+  const ductsByFace = new Map();
+  const realByFace = new Map();
+  const hasIncompatibleDuctByFace = new Map();
+  for (const o of p.items) {
+    if (o.kind === "duct") {
+      if (!ductsByFace.has(o.face)) ductsByFace.set(o.face, []);
+      ductsByFace.get(o.face).push(o);
+    } else if (real(o)) {
+      if (!realByFace.has(o.face)) realByFace.set(o.face, []);
+      realByFace.get(o.face).push(o);
+    }
+  }
+  const baseCache = new Map();
+  function getBase(targetFace, lane, role, strictSegregation) {
+    const segKey = !strictSegregation || !role || role === "none"
+      ? "ALL"
+      : isPowerRole(role)
+        ? "P"
+        : isSignalRole(role)
+          ? "S"
+          : "ALL";
+    const cKey = `${targetFace}|${lane}|${segKey}`;
+    let base = baseCache.get(cKey);
+    if (!base) {
+      const allDucts = ductsByFace.get(targetFace) || [];
+      const filteredDucts =
+        segKey === "ALL"
+          ? allDucts
+          : allDucts.filter((d) => ductCompatible(d, role));
+      base = buildBaseNetwork(filteredDucts, lane);
+      baseCache.set(cKey, base);
+    }
+    return base;
+  }
+  function hasIncompatible(targetFace, role) {
+    const rKey = !role || role === "none" ? "ALL" : isPowerRole(role) ? "P" : isSignalRole(role) ? "S" : "ALL";
+    if (rKey === "ALL") return false;
+    const cKey = `${targetFace}|${rKey}`;
+    if (!hasIncompatibleDuctByFace.has(cKey)) {
+      const allDucts = ductsByFace.get(targetFace) || [];
+      hasIncompatibleDuctByFace.set(cKey, allDucts.some((d) => !ductCompatible(d, role)));
+    }
+    return hasIncompatibleDuctByFace.get(cKey);
+  }
+
   const routes = p.lines.map((l, i) => {
     const a = byKey.get(l.a.key),
       b = byKey.get(l.b.key),
@@ -357,64 +452,64 @@ export function inspect(p) {
     let segregationWarning = false;
 
     if (face === b.face) {
-      const faceItems = p.items.filter((o) => o.face === face);
-      const strict = network(faceItems, lane, l.role, true);
-      path = strict([a, l.a.i], [b, l.b.i]);
+      const faceReal = realByFace.get(face) || [];
+      const strict = makeQuerySolver(getBase(face, lane, l.role, true), faceReal);
+      path = strict.solve([a, l.a.i], [b, l.b.i]);
       if (!path) {
-        const relaxed = network(faceItems, lane, l.role, false);
-        path = relaxed([a, l.a.i], [b, l.b.i]);
-        if (path && faceItems.some((d) => d.kind === "duct" && !ductCompatible(d, l.role))) {
+        const relaxed = makeQuerySolver(getBase(face, lane, l.role, false), faceReal);
+        path = relaxed.solve([a, l.a.i], [b, l.b.i]);
+        if (path && hasIncompatible(face, l.role)) {
           segregationWarning = true;
         }
       }
     } else if ((a.face === 0 && b.face === 1) || (a.face === 1 && b.face === 0)) {
+      crossDoor = true;
       const plateEnd = a.face === 0 ? [a, l.a.i] : [b, l.b.i];
       const doorEnd = a.face === 1 ? [a, l.a.i] : [b, l.b.i];
-      const plateItems = p.items.filter((o) => o.face === 0);
-      const doorItems = p.items.filter((o) => o.face === 1);
-      const hingeY = Math.max(20, Math.min(p.h - 20, doorEnd[0].y + doorEnd[0].h / 2));
-      const strict = network(plateItems, lane, l.role, true);
+      const plateReal = realByFace.get(0) || [];
+      const doorReal = realByFace.get(1) || [];
+      const hingeY = bundledHingeY;
+      const strict = makeQuerySolver(getBase(0, lane, l.role, true), plateReal);
       path = strict.routeToPoint(plateEnd[0], plateEnd[1], [18, hingeY]);
       if (!path) {
-        const relaxed = network(plateItems, lane, l.role, false);
+        const relaxed = makeQuerySolver(getBase(0, lane, l.role, false), plateReal);
         path = relaxed.routeToPoint(plateEnd[0], plateEnd[1], [18, hingeY]);
-        if (path && plateItems.some((d) => d.kind === "duct" && !ductCompatible(d, l.role))) {
+        if (path && hasIncompatible(0, l.role)) {
           segregationWarning = true;
         }
       }
-      if (path) {
-        crossDoor = true;
-        const doorDucts = doorItems.filter((d) => d.kind === "duct");
-        if (doorDucts.length) {
-          const doorSolver = network(doorItems, lane, l.role, false);
-          const dRaw = doorSolver.routeToPoint(doorEnd[0], doorEnd[1], [26, hingeY]);
-          if (dRaw && dRaw.length >= 2) {
-            doorPath = [...dRaw].reverse();
+      const dObj = doorEnd[0];
+      const dPin = dObj.pins?.[doorEnd[1]] || ["", dObj.w / 2, dObj.h / 2];
+      const dx = dObj.x + dPin[1];
+      const dy = dObj.y + dObj.h - dPin[2];
+      const doorDucts = ductsByFace.get(1) || [];
+      if (doorDucts.length) {
+        const doorSolver = makeQuerySolver(getBase(1, lane, l.role, false), doorReal);
+        const dRaw = doorSolver.routeToPoint(doorEnd[0], doorEnd[1], [26, hingeY]);
+        if (dRaw && dRaw.length >= 2) {
+          doorPath = [...dRaw].reverse();
+        } else {
+          const nearest = doorDucts
+            .slice()
+            .sort(
+              (u, v) =>
+                Math.abs(u.x + u.w / 2 - dx) +
+                Math.abs(u.y + u.h / 2 - dy) -
+                (Math.abs(v.x + v.w / 2 - dx) + Math.abs(v.y + v.h / 2 - dy)),
+            )[0];
+          if (nearest.w >= nearest.h) {
+            const cy = nearest.y + nearest.h / 2 + lane * 0.4;
+            const cx = Math.max(nearest.x + 4, Math.min(nearest.x + nearest.w - 4, dx));
+            const vert = doorDucts.find((d) => d.h > d.w);
+            const vx = vert ? vert.x + vert.w / 2 + lane * 0.4 : 26;
+            doorPath = [[26, hingeY], [vx, hingeY], [vx, cy], [cx, cy], [dx, dy]];
           } else {
-            const dObj = doorEnd[0];
-            const dPin = dObj.pins?.[doorEnd[1]] || ["", dObj.w / 2, dObj.h / 2];
-            const dx = dObj.x + dPin[1];
-            const dy = dObj.y + dObj.h - dPin[2];
-            const nearest = doorDucts
-              .slice()
-              .sort(
-                (u, v) =>
-                  Math.abs(u.x + u.w / 2 - dx) +
-                  Math.abs(u.y + u.h / 2 - dy) -
-                  (Math.abs(v.x + v.w / 2 - dx) + Math.abs(v.y + v.h / 2 - dy)),
-              )[0];
-            if (nearest.w >= nearest.h) {
-              const cy = nearest.y + nearest.h / 2 + lane * 0.4;
-              const cx = Math.max(nearest.x + 4, Math.min(nearest.x + nearest.w - 4, dx));
-              const vert = doorDucts.find((d) => d.h > d.w);
-              const vx = vert ? vert.x + vert.w / 2 + lane * 0.4 : 26;
-              doorPath = [[26, hingeY], [vx, hingeY], [vx, cy], [cx, cy], [dx, dy]];
-            } else {
-              const cx = nearest.x + nearest.w / 2 + lane * 0.4;
-              doorPath = [[26, hingeY], [cx, hingeY], [cx, dy], [dx, dy]];
-            }
+            const cx = nearest.x + nearest.w / 2 + lane * 0.4;
+            doorPath = [[26, hingeY], [cx, hingeY], [cx, dy], [dx, dy]];
           }
         }
+      } else {
+        doorPath = [[26, hingeY], [26, dy], [dx, dy]];
       }
     }
 
@@ -445,7 +540,7 @@ export function inspect(p) {
         const doorPin = doorObj.pins?.[doorEnd[1]] || ["", doorObj.w / 2, doorObj.h / 2];
         const dx = doorObj.x + doorPin[1];
         const dy = doorObj.y + doorObj.h - doorPin[2];
-        const hingeY = Math.max(20, Math.min(p.h - 20, doorObj.y + doorObj.h / 2));
+        const hingeY = bundledHingeY;
         const plateZ = pinZDrop(plateEnd[0], plateEnd[1]);
         const hingeFlex = 120;
         const doorRun = doorPath
@@ -464,6 +559,7 @@ export function inspect(p) {
       l,
       face: crossDoor ? 0 : face,
       crossDoor,
+      ...(crossDoor ? { hingeY: bundledHingeY } : {}),
       segregationWarning,
       title,
       path,

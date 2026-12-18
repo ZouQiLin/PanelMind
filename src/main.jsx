@@ -1,4 +1,4 @@
-import { Filters, match, Presets, WireChoice } from "./ui/options";
+import { Filters, match } from "./ui/options";
 import {
   reviewProject,
   trustBadge,
@@ -7,28 +7,30 @@ import {
   step,
   wireInfo,
   wiring,
+  suggestWireGauge,
 } from "./core/engineering";
 import { wiredDemo } from "./core/model";
-import Cabinet from "./ui/Cabinet";
-import Schematic from "./ui/Schematic";
-import NameplateStudio from "./ui/NameplateStudio";
 import { OnboardingWizard, HelpModal } from "./ui/GuideModals";
-import Front, { Photo, Thumb } from "./ui/face";
-import { inspect, colors, auditElectrical } from "./engine/route";
+import { Thumb } from "./ui/face";
+import {
+  StageItemsLayer,
+  StageWiresLayer,
+  StageDimsLayer,
+  StagePinsLayer,
+} from "./ui/Stage2D";
+import { inspect, auditElectrical } from "./engine/route";
 import {
   autoLayout,
   analyzeDucts,
   analyzeClearance,
   analyzeLayoutWarnings,
   analyzeThermal,
+  analyzePowerBudget,
+  analyzeDoorSwingCollision,
   autoWireByPotential,
 } from "./engine/auto";
-import {
-  buildTerminalStrip,
-  resizeTerminalStrip,
-  placeTerminalStrip,
-  TERMINAL_SERIES,
-} from "./core/terminals";
+import { placeTerminalStrip } from "./core/terminals";
+import { syncEquipotentialWireNo } from "./core/schematic_model";
 import {
   CIRCUIT_PRESETS,
   insertCircuit,
@@ -44,8 +46,6 @@ import {
   generateCabinetFromIO,
   SAMPLE_IO_CSV,
 } from "./engine/io_generator";
-import { calculatePricing, exportQuoteCsv } from "./outputs/pricing";
-import { createSnapshot, diffProjects, restoreSnapshot } from "./core/versions";
 import {
   NAMEPLATE_STYLES,
   createMainNameplate,
@@ -56,15 +56,14 @@ import {
 } from "./outputs/nameplate";
 import {
   downloadText,
-  generateLayoutDxf,
-  generateSchematicDxf,
-  generatePdfReportHtml,
-  exportBomCsv,
-  exportMultiCabinetBomCsv,
-  exportCutListCsv,
   buildStockCutPlan,
 } from "./outputs/export";
-import React, { useState as state, useRef, useEffect, useMemo } from "react";
+import ExportCenterModal from "./ui/ExportCenterModal";
+import OptimizeModal from "./ui/OptimizeModal";
+import TerminalModal from "./ui/TerminalModal";
+import ProjectManagerModal from "./ui/ProjectManagerModal";
+import PropertyPanel from "./ui/PropertyPanel";
+import React, { useState as state, useRef, useEffect, useMemo, useCallback, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import {
   FilePlus,
@@ -80,22 +79,17 @@ import {
   Search,
   Upload,
   RefreshCw,
-  BookmarkPlus,
   Sparkles,
   Layers,
   FileDown,
   Wand2,
-  BadgeDollarSign,
   Tag,
-  Lock,
-  Unlock,
   Minus,
   Plus,
   Maximize,
   Settings2,
-  Trash2,
-  Copy,
   ChevronRight,
+  ChevronLeft,
   CircleDot,
   PanelTop,
   Sun,
@@ -105,11 +99,26 @@ import {
   Hexagon,
   HelpCircle,
   ListOrdered,
+  Database,
 } from "lucide-react";
 import { uid, faces, sizes, blank, prep, demo, valid } from "./core/model";
 import "./ui/style.css";
+
+const Cabinet = lazy(() => import("./ui/Cabinet"));
+const Schematic = lazy(() => import("./ui/Schematic"));
+const NameplateStudio = lazy(() => import("./ui/NameplateStudio"));
 const rails = (o) => ["rail", "duct"].includes(o?.kind);
 const round = (n) => Math.round(n * 10) / 10;
+function usePausableMemo(fn, deps, paused) {
+  const cache = useRef({ init: false, val: undefined });
+  return useMemo(() => {
+    if (paused && cache.current.init) return cache.current.val;
+    const next = fn();
+    cache.current = { init: true, val: next };
+    return next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, paused]);
+}
 function Btn({ icon: I, label, onClick, active, title, disabled }) {
   return (
     <button
@@ -146,23 +155,29 @@ function Field({ label, v, set, type = "number" }) {
 }
 function enrich(v, parts) {
   const byId = new Map(parts.map((o) => [o.id, o]));
+  const wiredKeys = new Set((v.lines || []).flatMap((l) => [l.a?.key, l.b?.key]));
   return {
     ...v,
     items: v.items.map((o) => {
       const n = byId.get(o.id);
-      return n
-        ? {
-            ...o,
-            brand: n.brand,
-            series: n.series,
-            cat: n.cat,
-            mesh: n.mesh,
-            axes: n.axes,
-            projection: n.projection,
-            pinSource: o.pinSource || n.pinSource,
-            libPath: n.libPath,
-          }
-        : o;
+      if (!n) return o;
+      const shouldUpgradeBtnPins =
+        n.cat === "按钮指示" &&
+        (o.pins?.length || 0) < 4 &&
+        (n.pins?.length || 0) === 4 &&
+        !wiredKeys.has(o.key);
+      return {
+        ...o,
+        brand: n.brand,
+        series: n.series,
+        cat: n.cat,
+        mesh: n.mesh,
+        axes: n.axes,
+        projection: n.projection,
+        pinSource: o.pinSource || n.pinSource,
+        libPath: n.libPath,
+        ...(shouldUpgradeBtnPins ? { pins: structuredClone(n.pins) } : {}),
+      };
     }),
   };
 }
@@ -221,7 +236,6 @@ function App({ initial }) {
     [wh, resize] = state([800, 650]),
     [start, pin] = state(null),
     [msg, tell] = state(""),
-    [cursor, track] = state(""),
     [line, wire] = state(null),
     [wireModal, setWireModal] = state(null);
   const [panel, panelSet] = state(false);
@@ -231,8 +245,16 @@ function App({ initial }) {
     [circuitOpen, setCircuitOpen] = state(false),
     [exportOpen, setExportOpen] = state(false),
     [aiOpen, setAiOpen] = state(false),
-    [priceOpen, setPriceOpen] = state(false),
     [termOpen, setTermOpen] = state(false),
+    [projOpen, setProjOpen] = state(false),
+    [projectId, setProjectId] = state(() => initialWs.projectName || "default_project"),
+    [diskStatus, setDiskStatus] = state(""),
+    [libOpen, setLibOpen] = state(true),
+    [rapidWire, setRapidWire] = state(true),
+    [chainWire, setChainWire] = state(false),
+    [threePhaseWire, setThreePhaseWire] = state(false),
+    [hoverDevKey, setHoverDevKey] = state(null),
+    [hoverPinKey, setHoverPinKey] = state(null),
     [termCfg, setTermCfg] = state({
       seriesId: "uk25",
       tag: "X1",
@@ -251,9 +273,8 @@ function App({ initial }) {
       }
     }),
     [helpOpen, setHelpOpen] = state(false),
-    [cursorPt, setCursorPt] = state(null),
+    [dragging, setDragging] = state(false),
     [dimEdit, setDimEdit] = state(null),
-    [propModalKey, setPropModalKey] = state(null),
     [npOpen, setNpOpen] = state(false),
     [npCfg, setNpCfg] = state({
       style: "black",
@@ -274,19 +295,52 @@ function App({ initial }) {
     [customCircuits, setCustomCircuits] = state(loadCustomCircuits),
     [promptText, setPromptText] = state("3台 2.2kW 水泵电机，16路DI，12路DO，4路AI，带7寸触摸屏和工业交换机"),
     [ioText, setIoText] = state(SAMPLE_IO_CSV),
-    [snapLabel, setSnapLabel] = state(""),
-    [compareSnapId, setCompareSnapId] = state(""),
     [wide, expand] = state(false);
   const { issues: geometric, routes } = useMemo(() => inspect(p), [p]);
-  const electrical = useMemo(() => auditElectrical(p, routes), [p, routes]);
-  const issues = [...geometric, ...electrical, ...reviewProject(p, parts)];
-  const ductStats = useMemo(() => analyzeDucts(p, routes), [p, routes]);
-  const clearanceTips = useMemo(() => analyzeClearance(p), [p]);
+  const electrical = usePausableMemo(() => auditElectrical(p, routes), [p, routes], dragging);
+  const powerBudget = usePausableMemo(() => analyzePowerBudget(p), [p], dragging);
+  const swingReport = usePausableMemo(() => analyzeDoorSwingCollision(p), [p], dragging);
+  const gaugeWarnings = usePausableMemo(() => {
+    const out = [];
+    const byKey = new Map(p.items.map((i) => [i.key, i]));
+    for (const l of p.lines || []) {
+      const chk = suggestWireGauge(l, byKey.get(l.a?.key), byKey.get(l.b?.key));
+      if (chk.mismatch) out.push(`线号 ${l.wireNo || "未编号"} 线径偏小：${chk.reason}`);
+    }
+    return out;
+  }, [p.items, p.lines], dragging);
+  const reviewIssues = usePausableMemo(() => reviewProject(p, parts), [p, parts], dragging);
+  const issues = useMemo(
+    () => [
+      ...geometric,
+      ...electrical,
+      ...(powerBudget.overload ? [powerBudget.recommendation] : []),
+      ...swingReport.collisions.map((c) => c.message),
+      ...gaugeWarnings,
+      ...reviewIssues,
+    ],
+    [geometric, electrical, powerBudget, swingReport, gaugeWarnings, reviewIssues],
+  );
+  const ductStats = usePausableMemo(() => analyzeDucts(p, routes), [p, routes], dragging);
+  const clearanceTips = usePausableMemo(() => analyzeClearance(p), [p], dragging);
   const layoutWarn = useMemo(() => analyzeLayoutWarnings(p, face), [p, face]);
-  const thermalInfo = useMemo(() => analyzeThermal(p), [p]);
+  const thermalInfo = usePausableMemo(() => analyzeThermal(p), [p], dragging);
   const layoutPlan = useMemo(() => (optOpen ? autoLayout(p) : null), [p, optOpen]);
   const stockPlan = useMemo(() => (exportOpen ? buildStockCutPlan(p, 2000) : []), [p, exportOpen]);
-  const pricingInfo = useMemo(() => calculatePricing(p, routes), [p, routes]);
+  const { wiredPinSet, pinWireMap } = useMemo(() => {
+    const wired = new Set();
+    const byPin = new Map();
+    for (const l of p.lines || []) {
+      const ka = `${l.a?.key}:${l.a?.i}`;
+      const kb = `${l.b?.key}:${l.b?.i}`;
+      wired.add(ka);
+      wired.add(kb);
+      if (!byPin.has(ka)) byPin.set(ka, l);
+      if (!byPin.has(kb)) byPin.set(kb, l);
+    }
+    return { wiredPinSet: wired, pinWireMap: byPin };
+  }, [p.lines]);
+  const activeNetWireNo = line?.wireNo || null;
   const stack = useRef([]),
     next = useRef([]),
     drag = useRef(),
@@ -296,15 +350,35 @@ function App({ initial }) {
     cad3d = useRef(),
     addRef = useRef(),
     timer = useRef(),
-    clip = useRef();
+    clip = useRef(),
+    cursorRef = useRef(null),
+    rubberLineRef = useRef(null),
+    moveRafRef = useRef(0),
+    pendingMoveRef = useRef(null),
+    latestWsRef = useRef(null),
+    downRef = useRef(null),
+    focusRef = useRef(null),
+    connectRef = useRef(null),
+    modeRef = useRef(mode),
+    startRef = useRef(start);
+  modeRef.current = mode;
+  startRef.current = start;
+  const clearRubberLine = () => {
+    if (rubberLineRef.current) rubberLineRef.current.style.display = "none";
+  };
+  useEffect(() => {
+    if (!start || mode !== "接线") clearRubberLine();
+  }, [start, mode]);
   const [W, H] = sizes(p, face),
     baseScale = Math.max(0.08, Math.min((wh[0] - 95) / W, (wh[1] - 110) / H)),
     s = Math.max(0.04, baseScale * view.z),
     ox = (wh[0] - W * s) / 2 + view.x + 8,
     oy = (wh[1] - H * s) / 2 + view.y - 2;
-  const elements = p.items.filter((o) => o.face === face),
-    obj = elements.find((o) => o.key === key),
-    get = (k) => p.items.find((o) => o.key === k);
+  const byKeyMap = useMemo(() => new Map(p.items.map((o) => [o.key, o])), [p.items]);
+  const elements = useMemo(() => p.items.filter((o) => o.face === face), [p.items, face]);
+  const multiSet = useMemo(() => new Set(multiKeys), [multiKeys]);
+  const obj = byKeyMap.get(key),
+    get = useCallback((k) => byKeyMap.get(k), [byKeyMap]);
   const grid = p.grid || 5;
   const filtered = useMemo(
     () => parts.filter((o) => match(o, filters, q)),
@@ -324,20 +398,70 @@ function App({ initial }) {
     r.observe(stage.current);
     return () => r.disconnect();
   }, [layout]);
-  useEffect(() => {
-    if (!drag.current)
-      try {
-        const allCabs = cabinets.map((c, idx) => (idx === activeCabIdx ? p : c));
-        localStorage.panelmind = JSON.stringify({
-          version: 2,
+  async function saveProjectToDisk(auto = true) {
+    try {
+      const allCabs = cabinets.map((c, idx) => (idx === activeCabIdx ? p : c));
+      if (!auto) setDiskStatus("落盘中...");
+      const r = await fetch("/projects/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: projectId || projectName || "default_project",
           projectName,
           activeIdx: activeCabIdx,
+          cabinets: allCabs,
+          auto,
+        }),
+      });
+      if (r.ok) {
+        const res = await r.json();
+        setDiskStatus(res.backupCreated ? "已落盘+备份" : "已落盘");
+        if (!auto) notice(`已保存至本机工程库 projects/${res.id}.panelmind.json`);
+      }
+    } catch {}
+  }
+  useEffect(() => {
+    if (drag.current) return;
+    latestWsRef.current = { projectName, cabinets, activeCabIdx, p };
+    const lsTimer = setTimeout(() => {
+      try {
+        const ws = latestWsRef.current;
+        const allCabs = ws.cabinets.map((c, idx) => (idx === ws.activeCabIdx ? ws.p : c));
+        localStorage.panelmind = JSON.stringify({
+          version: 2,
+          projectName: ws.projectName,
+          activeIdx: ws.activeCabIdx,
           cabinets: allCabs,
         });
       } catch {
         notice("本地草稿写入失败，请保存文件");
       }
+    }, 450);
+    const diskTimer = setTimeout(() => {
+      saveProjectToDisk(true);
+    }, 1500);
+    return () => {
+      clearTimeout(lsTimer);
+      clearTimeout(diskTimer);
+    };
   }, [p, cabinets, activeCabIdx, projectName]);
+  useEffect(() => {
+    const flushLocal = () => {
+      const ws = latestWsRef.current;
+      if (!ws) return;
+      try {
+        const allCabs = ws.cabinets.map((c, idx) => (idx === ws.activeCabIdx ? ws.p : c));
+        localStorage.panelmind = JSON.stringify({
+          version: 2,
+          projectName: ws.projectName,
+          activeIdx: ws.activeCabIdx,
+          cabinets: allCabs,
+        });
+      } catch {}
+    };
+    window.addEventListener("beforeunload", flushLocal);
+    return () => window.removeEventListener("beforeunload", flushLocal);
+  }, []);
   function notice(t) {
     clearTimeout(timer.current);
     tell(t);
@@ -375,7 +499,7 @@ function App({ initial }) {
   function change(m) {
     tool(m);
     pin(null);
-    setCursorPt(null);
+    clearRubberLine();
     wire(null);
   }
   function focus(k, multi = false) {
@@ -383,6 +507,7 @@ function App({ initial }) {
     if (!multi) setMultiKeys(k ? [k] : []);
     wire(null);
   }
+  focusRef.current = focus;
   function alignSelected(modeAlign) {
     const sel = elements.filter((o) => multiKeys.includes(o.key));
     if (sel.length < 2) return;
@@ -424,7 +549,7 @@ function App({ initial }) {
       focus(null);
       change("选择");
     } else {
-      setCursorPt(null);
+      clearRubberLine();
     }
   }
   function switchCabinet(nextIdx) {
@@ -469,6 +594,7 @@ function App({ initial }) {
     const ws = parseWorkspace(v, parts);
     if (!ws) return notice("无法识别工程文件");
     setProjectName(ws.projectName);
+    setProjectId(v?.id || ws.projectName || "default_project");
     setCabinets(ws.cabinets);
     setActiveCabIdx(ws.activeCabIdx);
     update(ws.cabinets[ws.activeCabIdx]);
@@ -540,6 +666,7 @@ function App({ initial }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   }
   function save() {
+    saveProjectToDisk(false);
     const allCabs = cabinets.map((c, idx) => (idx === activeCabIdx ? p : c));
     const isMulti = allCabs.length > 1;
     const payload = isMulti
@@ -758,7 +885,7 @@ function App({ initial }) {
     } else {
       if (!o && mode === "接线") {
         pin(null);
-        setCursorPt(null);
+        clearRubberLine();
         return;
       }
       if (!o && mode === "选择") {
@@ -780,16 +907,37 @@ function App({ initial }) {
       if (o && !multiKeys.includes(o.key)) focus(o.key);
       else select(o?.key || null);
       if (!o || mode !== "选择") return;
-      drag.current = { type: "move", x, y, p, o, keys: activeGroup.length ? activeGroup : [o.key] };
+      drag.current = { type: "move", x, y, p, o, keys: activeGroup.length ? activeGroup : [o.key], captured: false };
+      return;
     }
     stage.current.setPointerCapture(e.pointerId);
   }
+  downRef.current = down;
   function move(e) {
     const [x, y] = point(e);
-    track(round(x) + ", " + round(y));
-    if (mode === "接线" && start) setCursorPt([round(x), round(y)]);
+    if (cursorRef.current) {
+      cursorRef.current.textContent = round(x) + ", " + round(y) + " mm";
+    }
+    if (mode === "接线" && start && rubberLineRef.current) {
+      const sObj = get(start.key);
+      const x1 = sObj?.face === face ? xy(start)[0] : face === 1 ? 26 : 18;
+      const y1 = sObj?.face === face ? xy(start)[1] : round(y);
+      const rl = rubberLineRef.current;
+      rl.setAttribute("x1", x1);
+      rl.setAttribute("y1", y1);
+      rl.setAttribute("x2", round(x));
+      rl.setAttribute("y2", round(y));
+      rl.setAttribute("stroke", sObj?.face === face ? "#f97316" : "#0d9488");
+      rl.style.display = "";
+    }
     const d = drag.current;
     if (!d) return;
+    if (d.type === "move" && !d.captured) {
+      if (Math.hypot(x - d.x, y - d.y) < 3) return;
+      d.captured = true;
+      setDragging(true);
+      try { stage.current.setPointerCapture(e.pointerId); } catch {}
+    }
     if (d.type === "pan")
       pan({
         ...d.view,
@@ -799,18 +947,28 @@ function App({ initial }) {
     else if (d.type === "marquee") {
       setMarquee({ x1: d.x, y1: d.y, x2: x, y2: y });
     } else if (d.type === "move") {
-      const moveSet = new Set(d.keys || [d.o.key]);
-      update({
-        ...d.p,
-        items: syncLinkedPlates(
-          d.p.items.map((i) =>
-            moveSet.has(i.key)
-              ? { ...i, ...position(i, i.x + x - d.x, i.y + y - d.y) }
-              : i,
-          ),
-          d.p.width,
-        ),
-      });
+      pendingMoveRef.current = { x, y, d };
+      if (!moveRafRef.current) {
+        moveRafRef.current = requestAnimationFrame(() => {
+          moveRafRef.current = 0;
+          const pm = pendingMoveRef.current;
+          if (!pm || !drag.current) return;
+          pendingMoveRef.current = null;
+          const { x: mx, y: my, d: md } = pm;
+          const moveSet = new Set(md.keys || [md.o.key]);
+          update({
+            ...md.p,
+            items: syncLinkedPlates(
+              md.p.items.map((i) =>
+                moveSet.has(i.key)
+                  ? { ...i, ...position(i, i.x + mx - md.x, i.y + my - md.y) }
+                  : i,
+              ),
+              md.p.width,
+            ),
+          });
+        });
+      }
     } else {
       const hor = Math.abs(x - d.x) >= Math.abs(y - d.y),
         len = step(Math.abs(hor ? x - d.x : y - d.y), snap ? grid : 0.1),
@@ -846,8 +1004,31 @@ function App({ initial }) {
     }
   }
   function up() {
+    if (moveRafRef.current) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = 0;
+    }
+    let latestP = p;
+    const pm = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pm && drag.current?.type === "move" && drag.current.captured) {
+      const { x: mx, y: my, d: md } = pm;
+      const moveSet = new Set(md.keys || [md.o.key]);
+      latestP = {
+        ...md.p,
+        items: syncLinkedPlates(
+          md.p.items.map((i) =>
+            moveSet.has(i.key)
+              ? { ...i, ...position(i, i.x + mx - md.x, i.y + my - md.y) }
+              : i,
+          ),
+          md.p.width,
+        ),
+      };
+    }
     const d = drag.current;
     drag.current = null;
+    setDragging(false);
     if (d?.type === "marquee") {
       if (marquee) {
         const minX = Math.min(marquee.x1, marquee.x2),
@@ -865,12 +1046,12 @@ function App({ initial }) {
       setMarquee(null);
       return;
     }
-    if (d?.p && d.p !== p) {
+    if (d?.p && (d.p !== latestP || d.captured)) {
       remember(d.p);
-      update({ ...p });
+      update({ ...latestP });
       if (d.type === "draw") change("选择");
       if (d.type === "move") {
-        const wNow = analyzeLayoutWarnings(p, face);
+        const wNow = analyzeLayoutWarnings(latestP, face);
         const movedKeys = new Set(d.keys || [d.o.key]);
         const ov = wNow.overlapList.find((x) => movedKeys.has(x.aKey) || movedKeys.has(x.bKey));
         const td = wNow.tightDucts.find((x) => movedKeys.has(x.key));
@@ -879,7 +1060,7 @@ function App({ initial }) {
       }
     }
   }
-  function connect(o, i) {
+  function connect(o, i, ev) {
     focus(o.key);
     const b = { key: o.key, i };
     if (!start) {
@@ -887,21 +1068,93 @@ function App({ initial }) {
       tool("接线");
       return;
     }
-    const eq = (a, b) => a.key === b.key && a.i === b.i;
-    if (
-      !eq(start, b) &&
-      !p.lines.some(
-        (l) => (eq(l.a, start) && eq(l.b, b)) || (eq(l.b, start) && eq(l.a, b)),
-      )
-    ) {
+    const eq = (a, c) => a.key === c.key && a.i === c.i;
+    const existsBetween = (a, c) =>
+      p.lines.some(
+        (l) => (eq(l.a, a) && eq(l.b, c)) || (eq(l.b, a) && eq(l.a, c)),
+      );
+
+    if (!eq(start, b) && !existsBetween(start, b)) {
       const srcObj = get(start.key);
+
+      // Try 3-phase L1/L2/L3 batch wiring if threePhaseWire toggle is enabled
+      const findTriple = (dev, pinIdx) => {
+        if (!dev?.pins?.length) return null;
+        const pName = String(dev.pins[pinIdx]?.[0] || "").trim();
+        const gIn = [
+          ["1/L1", "3/L2", "5/L3"],
+          ["L1/R", "L2/S", "L3/T"],
+          ["L1", "L2", "L3"],
+          ["1", "3", "5"],
+        ];
+        const gOut = [
+          ["2/T1", "4/T2", "6/T3"],
+          ["U/T1", "V/T2", "W/T3"],
+          ["U", "V", "W"],
+          ["2", "4", "6"],
+        ];
+        for (const group of [...gIn, ...gOut]) {
+          if (group.some((t) => t.toUpperCase() === pName.toUpperCase())) {
+            const idxs = group.map((t) =>
+              dev.pins.findIndex(([nm]) => String(nm).trim().toUpperCase() === t.toUpperCase()),
+            );
+            if (idxs.every((k) => k >= 0)) return idxs;
+          }
+        }
+        return null;
+      };
+
+      const srcTriple = threePhaseWire ? findTriple(srcObj, start.i) : null;
+      const dstTriple = threePhaseWire ? findTriple(o, i) : null;
+
+      if (srcTriple && dstTriple) {
+        const phaseRoles = ["l1", "l2", "l3"];
+        const added = [];
+        let batchIdx = Math.floor(p.lines.length / 3) + 1;
+        for (let k = 0; k < 3; k++) {
+          const sa = { key: srcObj.key, i: srcTriple[k] };
+          const sb = { key: o.key, i: dstTriple[k] };
+          if (!eq(sa, sb) && !existsBetween(sa, sb)) {
+            const rKey = phaseRoles[k];
+            added.push({
+              a: sa,
+              b: sb,
+              id: uid(),
+              role: rKey,
+              color: wiring[rKey]?.[2] || "#171c21",
+              gauge: "2.5 mm²",
+              wireNo: `L${k + 1}-${batchIdx}`,
+            });
+          }
+        }
+        if (added.length) {
+          const v = { ...p, lines: [...p.lines, ...added] };
+          commit(v);
+          select(null);
+          wire(added[0]);
+          notice(`已完成三相批量接线（黄L1 / 绿L2 / 红L3 共 ${added.length} 根）`);
+          pin(null);
+          clearRubberLine();
+          return;
+        }
+      }
+
+      // Inherit equipotential wireNo/role/gauge if either endpoint already belongs to an existing net
+      const existingNet =
+        pinWireMap.get(`${start.key}:${start.i}`) ||
+        pinWireMap.get(`${b.key}:${b.i}`);
       const inferred = inferWireRole(
         srcObj,
         srcObj?.pins?.[start.i],
         o,
         o?.pins?.[i],
       );
-      const chosenRole = inferred.role !== "none" ? inferred.role : role;
+      const chosenRole =
+        existingNet?.role && existingNet.role !== "none"
+          ? existingNet.role
+          : inferred.role !== "none"
+            ? inferred.role
+            : role;
       let wNum = 101 + p.lines.length;
       while (p.lines.some((l) => l.wireNo === "W" + wNum)) wNum++;
       const newLine = {
@@ -909,9 +1162,12 @@ function App({ initial }) {
         b,
         id: uid(),
         role: chosenRole,
-        color: wiring[chosenRole]?.[2] || inferred.color,
-        gauge: inferred.gauge,
-        wireNo: "W" + wNum,
+        color:
+          existingNet?.color ||
+          wiring[chosenRole]?.[2] ||
+          inferred.color,
+        gauge: existingNet?.gauge || inferred.gauge,
+        wireNo: existingNet?.wireNo || "W" + wNum,
       };
       const v = {
         ...p,
@@ -920,13 +1176,27 @@ function App({ initial }) {
       commit(v);
       select(null);
       wire(newLine);
-      setWireModal({ id: newLine.id, detectedLabel: inferred.label });
-      if (!inspect(v).routes.at(-1).path)
-        notice("已生成直连虚线（未入槽，布置或靠近线槽后自动入槽）");
+      if (!rapidWire) {
+        setWireModal({ id: newLine.id, detectedLabel: inferred.label });
+      }
+      if (!inspect(v).routes.at(-1).path) {
+        notice(
+          existingNet?.wireNo
+            ? `已继承等电位线号 ${newLine.wireNo}（直连虚线，靠近线槽自动入槽）`
+            : "已生成直连虚线（未入槽，布置或靠近线槽后自动入槽）",
+        );
+      } else if (existingNet?.wireNo) {
+        notice(`已按等电位线号 ${newLine.wireNo} 接入线槽`);
+      }
     }
-    pin(null);
-    setCursorPt(null);
+    if (chainWire || ev?.shiftKey) {
+      pin(b);
+    } else {
+      pin(null);
+      clearRubberLine();
+    }
   }
+  connectRef.current = connect;
   function applyDimEdit(dl, rawVal) {
     const val = round(Number(rawVal));
     if (!Number.isFinite(val) || val < 0 || val > 1000) {
@@ -1050,14 +1320,13 @@ function App({ initial }) {
       }
       if (k === "escape") {
         if (dimEdit) setDimEdit(null);
-        else if (propModalKey) setPropModalKey(null);
         else if (helpOpen) setHelpOpen(false);
         else if (wizardOpen) setWizardOpen(false);
         else if (termOpen) setTermOpen(false);
         else if (wireModal) setWireModal(null);
         else {
           pin(null);
-          setCursorPt(null);
+          clearRubberLine();
           change("选择");
         }
         return;
@@ -1086,6 +1355,12 @@ function App({ initial }) {
           } else toggle(!show);
           return;
         }
+        if (k === "b") {
+          e.preventDefault();
+          if (e.target?.tagName === "SELECT") e.target.blur();
+          setLibOpen((v) => !v);
+          return;
+        }
         if (["1", "2", "3", "4", "5"].includes(k)) {
           e.preventDefault();
           if (e.target?.tagName === "SELECT") e.target.blur();
@@ -1111,11 +1386,45 @@ function App({ initial }) {
     window.addEventListener("keydown", keys, true);
     return () => window.removeEventListener("keydown", keys, true);
   });
+  const onItemDown = useCallback((e, o) => downRef.current(e, o), []);
+  const onItemHover = useCallback((k) => {
+    if (modeRef.current === "接线") setHoverDevKey(k);
+  }, []);
+  const onItemLeave = useCallback((k) => {
+    if (modeRef.current === "接线") setHoverDevKey((prev) => (prev === k ? null : prev));
+  }, []);
+  const onItemDblClick = useCallback((e, o) => {
+    e.stopPropagation();
+    focusRef.current(o.key);
+    expand(false);
+    panelSet(true);
+  }, []);
+  const onPickWire = useCallback((ev, l) => {
+    ev.stopPropagation();
+    select(null);
+    wire(l);
+  }, []);
+  const onEditDim = useCallback((dl) => {
+    setDimEdit({ ...dl, inputVal: String(dl.value) });
+  }, []);
+  const onHoverPin = useCallback((pk) => setHoverPinKey(pk), []);
+  const onLeavePin = useCallback((pk) => setHoverPinKey((prev) => (prev === pk ? null : prev)), []);
+  const onPinDown = useCallback((e, o, i) => {
+    e.stopPropagation();
+    connectRef.current(o, i, e);
+  }, []);
+  const onPinUp = useCallback((e, o, i) => {
+    if (modeRef.current === "接线" && startRef.current && (startRef.current.key !== o.key || startRef.current.i !== i)) {
+      e.stopPropagation();
+      connectRef.current(o, i, e);
+    }
+  }, []);
   const hdr = rails(obj);
   return (
     <main
       className={
         (dark ? "dark " : "") +
+        (!libOpen ? "lib-collapsed " : "") +
         (wide ? "wide " : "") +
         (layout === "分屏" ? "split " + (panel ? "properties " : "") : "") +
         (layout === "3D" ? "solo" : "")
@@ -1228,6 +1537,22 @@ function App({ initial }) {
           onClick={() => setHelpOpen(!helpOpen)}
         />
         <Btn
+          icon={Database}
+          label={diskStatus ? `工程库·${diskStatus}` : "工程库"}
+          title="打开本机磁盘工程库（自动保存至工作区 projects/ 目录）"
+          active={projOpen}
+          onClick={() => {
+            setProjOpen(!projOpen);
+            setExportOpen(false);
+            setOptOpen(false);
+            setCircuitOpen(false);
+            setAiOpen(false);
+            setTermOpen(false);
+            setNpOpen(false);
+            check(false);
+          }}
+        />
+        <Btn
           icon={FolderOpen}
           label="打开"
           onClick={() => file.current.click()}
@@ -1238,10 +1563,11 @@ function App({ initial }) {
           active={exportOpen}
           onClick={() => {
             setExportOpen(!exportOpen);
+            setProjOpen(false);
             setOptOpen(false);
             setCircuitOpen(false);
             setAiOpen(false);
-            setPriceOpen(false);
+            setTermOpen(false);
             setNpOpen(false);
             check(false);
           }}
@@ -1328,14 +1654,15 @@ function App({ initial }) {
           <Btn
             icon={Sparkles}
             label="智能优化"
-            title="自动分区布局、线槽推荐、间距与散热分析"
+            title="自动分区布局、线槽推荐、24V预算、动态干涉与散热分析"
             active={optOpen}
             onClick={() => {
               setOptOpen(!optOpen);
+              setProjOpen(false);
               setCircuitOpen(false);
               setExportOpen(false);
               setAiOpen(false);
-              setPriceOpen(false);
+              setTermOpen(false);
               check(false);
             }}
           />
@@ -1346,10 +1673,10 @@ function App({ initial }) {
             active={circuitOpen}
             onClick={() => {
               setCircuitOpen(!circuitOpen);
+              setProjOpen(false);
               setOptOpen(false);
               setExportOpen(false);
               setAiOpen(false);
-              setPriceOpen(false);
               setTermOpen(false);
               check(false);
             }}
@@ -1361,11 +1688,11 @@ function App({ initial }) {
             active={termOpen}
             onClick={() => {
               setTermOpen(!termOpen);
+              setProjOpen(false);
               setOptOpen(false);
               setCircuitOpen(false);
               setExportOpen(false);
               setAiOpen(false);
-              setPriceOpen(false);
               setNpOpen(false);
               check(false);
             }}
@@ -1377,25 +1704,11 @@ function App({ initial }) {
             active={aiOpen}
             onClick={() => {
               setAiOpen(!aiOpen);
+              setProjOpen(false);
               setOptOpen(false);
               setCircuitOpen(false);
               setExportOpen(false);
-              setPriceOpen(false);
-              check(false);
-            }}
-          />
-          <Btn
-            icon={BadgeDollarSign}
-            label="核价/版本"
-            title="整柜BOM实时核价报价与版本变更对比"
-            active={priceOpen}
-            onClick={() => {
-              setPriceOpen(!priceOpen);
-              setOptOpen(false);
-              setCircuitOpen(false);
-              setExportOpen(false);
-              setAiOpen(false);
-              setNpOpen(false);
+              setTermOpen(false);
               check(false);
             }}
           />
@@ -1406,11 +1719,12 @@ function App({ initial }) {
             active={layout === "铭牌设计"}
             onClick={() => {
               setLayout(layout === "铭牌设计" ? "分屏" : "铭牌设计");
+              setProjOpen(false);
               setOptOpen(false);
               setCircuitOpen(false);
               setExportOpen(false);
               setAiOpen(false);
-              setPriceOpen(false);
+              setTermOpen(false);
               setNpOpen(false);
               check(false);
             }}
@@ -1453,6 +1767,11 @@ function App({ initial }) {
             label="导入3D"
             title="导入 .step / .stp / .iges / .brep / .stl / .obj 3D 模型"
             onClick={() => cad3d.current.click()}
+          />
+          <Btn
+            icon={ChevronLeft}
+            title="隐藏左侧器件库 (快捷键 B)"
+            onClick={() => setLibOpen(false)}
           />
         </h3>
         <input
@@ -1564,91 +1883,138 @@ function App({ initial }) {
         </section>
       </aside>
       <div className="workspace">
+        <div className="schematic-wrap" style={{display:layout === "原理图" ? "flex":"none"}}>
+          {layout === "原理图" && (
+            <Suspense fallback={<div style={{ padding: 24 }}>原理图引擎加载中...</div>}>
+              <Schematic
+                p={p}
+                routes={routes}
+                selectedKey={key}
+                selectedLine={line}
+                pickItem={(k) => focus(k)}
+                pickLine={(l) => {
+                  select(null);
+                  wire(l);
+                }}
+                onLocateIn2D={(k) => {
+                  const target = get(k);
+                  if (target) {
+                    swap(target.face);
+                    focus(k);
+                    setLayout("分屏");
+                  }
+                }}
+                onAddLine={(newLine) => {
+                  const nextP = assignWireNumbers({ ...p, lines: [...p.lines, newLine] });
+                  commit(nextP);
+                  wire(nextP.lines.at(-1));
+                  notice("已在原理图新增连线并同步至 2D/3D");
+                }}
+                onUpdateLine={(lineId, patchObj) => {
+                  commit({
+                    ...p,
+                    lines: p.lines.map((l) => (l.id === lineId ? { ...l, ...patchObj } : l)),
+                  });
+                }}
+                onSyncWireNo={(lineId, wn) => {
+                  const res = syncEquipotentialWireNo(p, lineId, wn);
+                  commit(res.project);
+                  notice(`已同步同电位网络 ${res.updatedCount} 条连线为「${wn}」`);
+                }}
+                onDeleteLine={(lineId) => {
+                  commit({ ...p, lines: p.lines.filter((l) => l.id !== lineId) });
+                  wire(null);
+                  notice("已删除连线并同步至 2D/3D");
+                }}
+                onUpdatePotentials={(pots) => {
+                  commit({ ...p, potentials: pots });
+                  notice("已更新原理图电位点定义");
+                }}
+              />
+            </Suspense>
+          )}
+        </div>
         {layout === "铭牌设计" ? (
-          <NameplateStudio
-            p={p}
-            onInsertMain={(spec) => {
-              let nextP;
-              if (spec.editingKey) {
-                nextP = {
-                  ...p,
-                  items: p.items.map((o) =>
-                    o.key === spec.editingKey
-                      ? {
-                          ...o,
-                          w: spec.w,
-                          h: spec.h,
-                          name: spec.title || o.name,
-                          plateMeta: { ...o.plateMeta, ...spec },
-                        }
-                      : o,
-                  ),
-                };
-              } else {
-                const created = createMainNameplate(p, {
-                  style: spec.style,
-                  templateId: spec.templateId,
-                  specId: spec.specId,
-                  mountHoles: spec.mountHoles,
-                  w: spec.w,
-                  h: spec.h,
-                  title: spec.title,
-                  voltage: spec.voltage,
-                  power: spec.power,
-                  serial: spec.serial,
-                  maker: spec.maker,
-                  fields: spec.fields,
-                  elements: spec.elements,
-                });
-                nextP = created;
-              }
-              commit(nextP);
-              setLayout("分屏");
-              swap(1);
-              notice("铭牌已插入前柜门（2D/3D 已同步显示）");
-            }}
-            onAutoBtnPlates={(styleChoice) => {
-              const res = autoGenerateButtonPlates(p, styleChoice || "black");
-              commit(res.project);
-              setLayout("分屏");
-              swap(1);
-              notice(`已为前门按钮自动生成 ${res.created} 个配套小铭牌`);
-            }}
-            onExportDxf={() => {
-              downloadText(`${p.name}_铭牌雕刻图.dxf`, generateNameplateDxf(p), "application/dxf");
-              notice("已导出铭牌矢量雕刻 DXF 图纸");
-            }}
-            onExportCsv={() => {
-              exportNameplateCsv(p);
-              notice("已导出铭牌制作清单 CSV");
-            }}
-          />
-        ) : layout === "原理图" ? (
-          <Schematic
-            p={p}
-            routes={routes}
-            selectedKey={key}
-            selectedLine={line}
-            pickItem={(k) => focus(k)}
-            pickLine={(l) => {
-              select(null);
-              wire(l);
-            }}
-          />
-        ) : (
+          <Suspense fallback={<div style={{ padding: 24 }}>铭牌工作台加载中...</div>}>
+            <NameplateStudio
+              p={p}
+              onInsertMain={(spec) => {
+                let nextP;
+                if (spec.editingKey) {
+                  nextP = {
+                    ...p,
+                    items: p.items.map((o) =>
+                      o.key === spec.editingKey
+                        ? {
+                            ...o,
+                            w: spec.w,
+                            h: spec.h,
+                            name: spec.title || o.name,
+                            plateMeta: { ...o.plateMeta, ...spec },
+                          }
+                        : o,
+                    ),
+                  };
+                } else {
+                  const created = createMainNameplate(p, {
+                    style: spec.style,
+                    templateId: spec.templateId,
+                    specId: spec.specId,
+                    mountHoles: spec.mountHoles,
+                    w: spec.w,
+                    h: spec.h,
+                    title: spec.title,
+                    voltage: spec.voltage,
+                    power: spec.power,
+                    serial: spec.serial,
+                    maker: spec.maker,
+                    fields: spec.fields,
+                    elements: spec.elements,
+                  });
+                  nextP = created;
+                }
+                commit(nextP);
+                setLayout("分屏");
+                swap(1);
+                notice("铭牌已插入前柜门（2D/3D 已同步显示）");
+              }}
+              onAutoBtnPlates={(styleChoice) => {
+                const res = autoGenerateButtonPlates(p, styleChoice || "black");
+                commit(res.project);
+                setLayout("分屏");
+                swap(1);
+                notice(`已为前门按钮自动生成 ${res.created} 个配套小铭牌`);
+              }}
+              onExportDxf={() => {
+                downloadText(`${p.name}_铭牌雕刻图.dxf`, generateNameplateDxf(p), "application/dxf");
+                notice("已导出铭牌矢量雕刻 DXF 图纸");
+              }}
+              onExportCsv={() => {
+                exportNameplateCsv(p);
+                notice("已导出铭牌制作清单 CSV");
+              }}
+            />
+          </Suspense>
+        ) : layout === "原理图" ? null : (
           <>
             <article>
               <div className="faces">
-                {faces.map((t, i) => (
-                  <button
-                    key={i}
-                    className={i === face ? "on" : ""}
-                    onClick={() => swap(i)}
-                  >
-                    {t}
-                    {face === i ? "  (" + W + " × " + H + " mm)" : ""}
-                  </button>
-                ))}
+                {faces.map((t, i) => {
+                  const startFace = start ? get(start.key)?.face : null;
+                  const isCrossTarget = Boolean(mode === "接线" && start && startFace !== i && (i === 0 || i === 1));
+                  return (
+                    <button
+                      key={i}
+                      className={(i === face ? "on " : "") + (isCrossTarget ? "cross-hint" : "")}
+                      onClick={() => swap(i)}
+                      title={isCrossTarget ? `点击切换到${t}，完成跨门连线` : undefined}
+                    >
+                      {t}
+                      {face === i ? "  (" + W + " × " + H + " mm)" : ""}
+                      {isCrossTarget ? " ⇄ 跨门点此" : ""}
+                    </button>
+                  );
+                })}
                 <span />
                 <div className="layers-bar">
                   {[
@@ -1759,334 +2125,40 @@ function App({ initial }) {
                         style={{ left: i % 2 ? W - 17 : 7, top: i > 1 ? H - 17 : 7 }}
                       />
                     ))}
-                  {elements
-                    .filter((o) => (o.kind === "rail" ? layers.rail : o.kind === "duct" ? layers.duct : true))
-                    .slice()
-                    .sort((a, b) => Number(rails(b)) - Number(rails(a)))
-                    .map((o) => (
-                      <div
-                        key={o.key}
-                        className={
-                          "item " +
-                          o.kind +
-                          (o.key === key || multiKeys.includes(o.key) ? " selected" : "") +
-                          (layoutWarn.overlapKeys.has(o.key) ? " item-overlap" : "") +
-                          (!layoutWarn.overlapKeys.has(o.key) && layoutWarn.tightKeys.has(o.key) ? " item-tight-duct" : "") +
-                          (o.h > o.w && rails(o) ? " vertical" : "") +
-                          (o.kind === "duct" && o.ductType && o.ductType !== "mixed" ? " duct-" + o.ductType : "")
-                        }
-                        title={o.kind === "duct" ? `${o.tag} (${o.ductType === "power" ? "强电槽" : o.ductType === "signal" ? "弱电槽" : "混合槽"})` : undefined}
-                        style={{ left: o.x, top: o.y, width: o.w, height: o.h }}
-                        onPointerDown={(e) => down(e, o)}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          focus(o.key);
-                          setPropModalKey(o.key);
-                        }}
-                      >
-                        {!rails(o) && (
-                          <>
-                            {layoutWarn.overlapKeys.has(o.key) ? (
-                              <em className="warn-badge overlap">重叠</em>
-                            ) : layoutWarn.tightKeys.has(o.key) ? (
-                              <em className="warn-badge tight">
-                                距槽{layoutWarn.tightDucts.find((t) => t.key === o.key)?.gap}
-                              </em>
-                            ) : null}
-                            {layers.tag && (
-                              <b>
-                                {o.locked ? "🔒" : ""}
-                                {o.tag}
-                              </b>
-                            )}
-                        {outline === 0 ? (
-                          <Front o={o} />
-                        ) : outline === 1 ? (
-                          o.pic ? (
-                            <Photo src={o.pic} />
-                          ) : o.projection ? (
-                            <img draggable={false} src={o.projection} />
-                          ) : (
-                            <Front o={o} />
-                          )
-                        ) : o.projection ? (
-                          <img draggable={false} src={o.projection} />
-                        ) : (
-                          <small>
-                            {o.model}
-                            <br />
-                            {o.w}×{o.h}
-                          </small>
-                        )}
-                      </>
-                    )}
-                  </div>
-                ))}
-              {layers.wire && (
-                <svg width={W} height={H}>
-                  {routes
-                    .filter((r) => r.face === face || (face === 1 && r.crossDoor && r.path))
-                    .map(({ l, path, doorPath, crossDoor, color, title }) => {
-                      const dPath =
-                        face === 1 && crossDoor
-                          ? doorPath || (() => {
-                              const end = get(l.a.key)?.face === 1 ? l.a : l.b;
-                              const o = get(end.key);
-                              const pin = o?.pins?.[end.i] || ["", o.w / 2, o.h / 2];
-                              const dx = o.x + pin[1];
-                              const dy = o.y + o.h - pin[2];
-                              return [[26, dy], [dx, dy]];
-                            })()
-                          : path;
-                      return dPath ? (
-                        <g key={l.id}>
-                          <path
-                            key={l.id}
-                            d={"M" + dPath.map((v) => v.join(",")).join(" L")}
-                            stroke={color}
-                            style={
-                              line === l
-                                ? { filter: "drop-shadow(0 0 2px #ff9800)" }
-                                : {}
-                            }
-                            strokeWidth={line === l ? 3.8 : 2.3}
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                            fill="none"
-                            onPointerDown={(ev) => {
-                              ev.stopPropagation();
-                              select(null);
-                              wire(l);
-                            }}
-                          >
-                            <title>
-                              {title +
-                                " · " +
-                                wireInfo(l).slice(0, 2).join(" · ")}
-                            </title>
-                          </path>
-                          {(l.role === "plus" || l.role === "zero") && (
-                            <text
-                              x={dPath[0][0] + 3}
-                              y={dPath[0][1] - 3}
-                              style={{
-                                pointerEvents: "none",
-                                paintOrder: "stroke",
-                                stroke: "white",
-                                strokeWidth: 2,
-                                fontSize: 9,
-                                fontWeight: 700,
-                                fill: color,
-                              }}
-                            >
-                              {l.role === "plus" ? "+24V" : "0V"}
-                            </text>
-                          )}
-                          {l.role === "earth" && (
-                            <path
-                              style={{ pointerEvents: "none" }}
-                              d={"M" + dPath.map((v) => v.join(",")).join(" L")}
-                              stroke="#ffdf30"
-                              strokeDasharray="6 5"
-                              strokeWidth="2.3"
-                              fill="none"
-                            />
-                          )}
-                        </g>
-                      ) : (
-                        (() => {
-                          const [x1, y1] = xy(l.a);
-                          const [x2, y2] = xy(l.b);
-                          const midY = round((y1 + y2) / 2);
-                          const previewPath = `M${x1},${y1} L${x1},${midY} L${x2},${midY} L${x2},${y2}`;
-                          return (
-                            <g key={l.id}>
-                              <path
-                                d={previewPath}
-                                stroke={color}
-                                strokeWidth={line === l ? 3.4 : 2.1}
-                                strokeDasharray="5 4"
-                                strokeLinejoin="round"
-                                fill="none"
-                                style={{ pointerEvents: "stroke", cursor: "pointer", opacity: 0.88 }}
-                                onPointerDown={(ev) => {
-                                  ev.stopPropagation();
-                                  select(null);
-                                  wire(l);
-                                }}
-                              >
-                                <title>{title + "（未入槽直连，布置或靠近线槽后自动入槽）"}</title>
-                              </path>
-                              {[
-                                [x1, y1],
-                                [x2, y2],
-                              ].map(([px, py], i) => (
-                                <circle
-                                  key={i}
-                                  cx={px}
-                                  cy={py}
-                                  r={3.5}
-                                  stroke="#ea580c"
-                                  strokeWidth={1.6}
-                                  fill="#ffffff"
-                                  style={{ pointerEvents: "none" }}
-                                />
-                              ))}
-                            </g>
-                          );
-                        })()
-                      );
-                    })}
-                  {mode === "接线" && start && get(start.key)?.face === face && cursorPt && (
-                    <line
-                      x1={xy(start)[0]}
-                      y1={xy(start)[1]}
-                      x2={cursorPt[0]}
-                      y2={cursorPt[1]}
-                      stroke="#f97316"
-                      strokeWidth="2.2"
-                      strokeDasharray="4 3"
-                      style={{ pointerEvents: "none" }}
+                  <StageItemsLayer
+                    elements={elements}
+                    selectedKey={key}
+                    multiSet={multiSet}
+                    layoutWarn={layoutWarn}
+                    showRail={layers.rail}
+                    showDuct={layers.duct}
+                    showTag={layers.tag}
+                    outline={outline}
+                    onItemDown={onItemDown}
+                    onItemHover={onItemHover}
+                    onItemLeave={onItemLeave}
+                    onItemDblClick={onItemDblClick}
+                  />
+                  {layers.wire && (
+                    <StageWiresLayer
+                      W={W}
+                      H={H}
+                      face={face}
+                      routes={routes}
+                      doorGround={p.accessories?.doorGround !== false}
+                      byKeyMap={byKeyMap}
+                      selectedLine={line}
+                      activeNetWireNo={activeNetWireNo}
+                      isWireMode={mode === "接线"}
+                      zoomShowTags={view.z >= 1.2}
+                      rubberLineRef={rubberLineRef}
+                      onPickWire={onPickWire}
+                      wireInfo={wireInfo}
                     />
                   )}
-                </svg>
-              )}
-              {layers.dim && face === 0 && (() => {
-                    const rails0 = elements.filter((o) => o.kind === "rail").sort((a, b) => a.y - b.y);
-                    const hDucts = elements.filter((o) => o.kind === "duct" && o.w > o.h).sort((a, b) => a.y - b.y);
-                    const vDucts = elements.filter((o) => o.kind === "duct" && o.h >= o.w).sort((a, b) => a.x - b.x);
-                    const dimLines = [];
-                    rails0.forEach((r, idx) => {
-                      const above = hDucts
-                        .filter((d) => d.y + d.h <= r.y + 1 && Math.min(r.x + r.w, d.x + d.w) > Math.max(r.x, d.x))
-                        .sort((a, b) => b.y - a.y)[0];
-                      if (above) {
-                        const y1 = above.y + above.h;
-                        const gap = round(r.y - y1);
-                        if (gap >= 2) {
-                          dimLines.push({
-                            key: `ra-${idx}`,
-                            type: "ra",
-                            railKey: r.key,
-                            ductKey: above.key,
-                            value: gap,
-                            x1: r.x + Math.min(48, r.w * 0.2),
-                            y1,
-                            x2: r.x + Math.min(48, r.w * 0.2),
-                            y2: r.y,
-                            label: `槽轨 ${gap}`,
-                            warn: gap < 25,
-                          });
-                        }
-                      }
-                      const below = hDucts
-                        .filter((d) => d.y >= r.y + r.h - 1 && Math.min(r.x + r.w, d.x + d.w) > Math.max(r.x, d.x))
-                        .sort((a, b) => a.y - b.y)[0];
-                      if (below) {
-                        const y1 = r.y + r.h;
-                        const gap = round(below.y - y1);
-                        if (gap >= 2) {
-                          dimLines.push({
-                            key: `rb-${idx}`,
-                            type: "rb",
-                            railKey: r.key,
-                            ductKey: below.key,
-                            value: gap,
-                            x1: r.x + r.w - Math.min(48, r.w * 0.2),
-                            y1,
-                            x2: r.x + r.w - Math.min(48, r.w * 0.2),
-                            y2: below.y,
-                            label: `槽轨 ${gap}`,
-                            warn: gap < 25,
-                          });
-                        }
-                      }
-                      if (idx + 1 < rails0.length) {
-                        const nr = rails0[idx + 1];
-                        const cy1 = r.y + r.h / 2;
-                        const cy2 = nr.y + nr.h / 2;
-                        const pitch = round(cy2 - cy1);
-                        dimLines.push({
-                          key: `rr-${idx}`,
-                          type: "rr",
-                          r1Key: r.key,
-                          r2Key: nr.key,
-                          value: pitch,
-                          x1: W / 2,
-                          y1: cy1,
-                          x2: W / 2,
-                          y2: cy2,
-                          label: `轨距 ${pitch}`,
-                          warn: false,
-                          subtle: true,
-                        });
-                      }
-                    });
-                    if (vDucts.length) {
-                      const ld = vDucts[0];
-                      if (ld.x >= 4) {
-                        dimLines.push({ key: "ml", type: "ml", ductKey: ld.key, value: round(ld.x), x1: 0, y1: ld.y + 40, x2: ld.x, y2: ld.y + 40, label: `边${round(ld.x)}`, horiz: true });
-                      }
-                      const rd = vDucts[vDucts.length - 1];
-                      const rGap = round(W - (rd.x + rd.w));
-                      if (rGap >= 4) {
-                        dimLines.push({ key: "mr", type: "mr", ductKey: rd.key, value: rGap, x1: rd.x + rd.w, y1: rd.y + 40, x2: W, y2: rd.y + 40, label: `边${rGap}`, horiz: true });
-                      }
-                    }
-                    if (hDucts.length && hDucts[0].y >= 4) {
-                      const td = hDucts[0];
-                      dimLines.push({ key: "mt", type: "mt", ductKey: td.key, value: round(td.y), x1: td.x + td.w * 0.5, y1: 0, x2: td.x + td.w * 0.5, y2: td.y, label: `顶${round(td.y)}` });
-                    }
-                    if (!dimLines.length) return null;
-                    return (
-                      <svg width={W} height={H} style={{ pointerEvents: "none", zIndex: 4 }}>
-                        {dimLines.map((dl) => {
-                          const col = dl.warn ? "#dc2626" : dl.subtle ? "#0284c7" : "#007d78";
-                          const mx = (dl.x1 + dl.x2) / 2;
-                          const my = (dl.y1 + dl.y2) / 2;
-                          return (
-                            <g key={dl.key}>
-                              <line
-                                x1={dl.x1}
-                                y1={dl.y1}
-                                x2={dl.x2}
-                                y2={dl.y2}
-                                stroke={col}
-                                strokeWidth="1"
-                                strokeDasharray={dl.subtle ? "3 3" : "2 2"}
-                              />
-                              {dl.horiz ? (
-                                <>
-                                  <line x1={dl.x1} y1={dl.y1 - 4} x2={dl.x1} y2={dl.y1 + 4} stroke={col} strokeWidth="1" />
-                                  <line x1={dl.x2} y1={dl.y2 - 4} x2={dl.x2} y2={dl.y2 + 4} stroke={col} strokeWidth="1" />
-                                </>
-                              ) : (
-                                <>
-                                  <line x1={dl.x1 - 5} y1={dl.y1} x2={dl.x1 + 5} y2={dl.y1} stroke={col} strokeWidth="1" />
-                                  <line x1={dl.x2 - 5} y1={dl.y2} x2={dl.x2 + 5} y2={dl.y2} stroke={col} strokeWidth="1" />
-                                </>
-                              )}
-                              <g
-                                className="dim-badge-edit"
-                                style={{ pointerEvents: "auto", cursor: "pointer" }}
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  setDimEdit({ ...dl, inputVal: String(dl.value) });
-                                }}
-                              >
-                                <title>双击手动修改尺寸 (mm)</title>
-                                <rect x={mx - 23} y={my - 6.5} width="46" height="13" rx="2.5" fill="rgba(255,255,255,0.95)" stroke={col} strokeWidth="0.8" />
-                                <text x={mx} y={my + 2.8} textAnchor="middle" fontSize="7.5" fontWeight="bold" fill={col}>
-                                  {dl.label}
-                                </text>
-                              </g>
-                            </g>
-                          );
-                        })}
-                      </svg>
-                    );
-                  })()}
+                  {layers.dim && face === 0 && (
+                    <StageDimsLayer W={W} H={H} elements={elements} onEditDim={onEditDim} />
+                  )}
               {marquee && (
                 <div
                   className="marquee"
@@ -2122,30 +2194,23 @@ function App({ initial }) {
                   </>
                 );
               })()}
-              {(show || mode === "接线") &&
-                elements.map((o) =>
-                  o.pins.map(([n, x, y], i) => (
-                    <button
-                      className={
-                        "pin " +
-                        (start?.key === o.key && start.i === i ? "lit" : "")
-                      }
-                      key={o.key + i}
-                      style={{ left: o.x + x, top: o.y + o.h - y }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        connect(o, i);
-                      }}
-                      onPointerUp={(e) => {
-                        if (mode === "接线" && start && (start.key !== o.key || start.i !== i)) {
-                          e.stopPropagation();
-                          connect(o, i);
-                        }
-                      }}
-                      title={o.tag + " · " + n}
-                    />
-                  )),
-                )}
+              {(show || mode === "接线") && (
+                <StagePinsLayer
+                  elements={elements}
+                  selectedKey={key}
+                  start={start}
+                  hoverDevKey={hoverDevKey}
+                  hoverPinKey={hoverPinKey}
+                  isWireMode={mode === "接线"}
+                  wiredPinSet={wiredPinSet}
+                  pinWireMap={pinWireMap}
+                  activeNetWireNo={activeNetWireNo}
+                  onHoverPin={onHoverPin}
+                  onLeavePin={onLeavePin}
+                  onPinDown={onPinDown}
+                  onPinUp={onPinUp}
+                />
+              )}
               {layoutWarn.tightDucts.length > 0 && (
                 <svg width={W} height={H} style={{ pointerEvents: "none", zIndex: 5 }}>
                   {layoutWarn.tightDucts.map((td) => {
@@ -2202,6 +2267,115 @@ function App({ initial }) {
           {mode === "接线" && (
             <div className="wirebar">
               <WireChoice value={role} set={setRole} label="新线" />
+              <div className="wirebar-tools">
+                <label title="开启后连续点击两端点直接连线，不弹出模态窗口阻断操作">
+                  <input type="checkbox" checked={rapidWire} onChange={(e) => setRapidWire(e.target.checked)} />
+                  连续快接
+                </label>
+                <label title="开启后（或按住 Shift）连续等电位串联：自动延续上一终点作为下一条起点并继承线号">
+                  <input type="checkbox" checked={chainWire} onChange={(e) => setChainWire(e.target.checked)} />
+                  等电位串联
+                </label>
+                <label title="点击接触器/断路器/热继任一主相脚，一次性自动完成黄/绿/红三相接线">
+                  <input type="checkbox" checked={threePhaseWire} onChange={(e) => setThreePhaseWire(e.target.checked)} />
+                  三相一键
+                </label>
+                {start && (() => {
+                  const sObj = get(start.key);
+                  if (!sObj) return null;
+                  const targetFace = sObj.face === 1 ? 0 : 1;
+                  const oppDevs = p.items.filter(
+                    (d) => d.face === targetFace && !rails(d) && (d.pins?.length || 0) > 0,
+                  );
+                  return (
+                    <div className="wire-cross-bar">
+                      <span className="wire-start-pill">
+                        起点：[{faces[sObj.face]}] {sObj.tag}/{sObj.pins?.[start.i]?.[0]}
+                      </span>
+                      {(sObj.face === 0 || sObj.face === 1) && (
+                        <>
+                          <button
+                            className="opt-apply"
+                            style={{ margin: 0, padding: "2px 8px" }}
+                            onClick={() => swap(targetFace)}
+                            title={`保持起点，切换到${faces[targetFace]}点击目标端子完成跨门连线`}
+                          >
+                            ⇄ 切到{faces[targetFace]}选终点
+                          </button>
+                          {oppDevs.length > 0 && (
+                            <select
+                              value=""
+                              aria-label="跨面直连目标端子"
+                              style={{ width: 175, height: 24, fontSize: 11.5 }}
+                              onChange={(e) => {
+                                const [dk, di] = e.target.value.split("::");
+                                const td = get(dk);
+                                if (td) connect(td, Number(di));
+                              }}
+                            >
+                              <option value="">跨面直连到{faces[targetFace]}端子...</option>
+                              {oppDevs.map((td) => (
+                                <optgroup key={td.key} label={`${td.tag} · ${td.model || td.cat}`}>
+                                  {td.pins.map(([pn], pi) => (
+                                    <option key={`${td.key}:${pi}`} value={`${td.key}::${pi}`}>
+                                      {td.tag} / {pn}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          )}
+                        </>
+                      )}
+                      <button
+                        style={{ padding: "2px 6px", fontSize: 11.5 }}
+                        onClick={() => {
+                          pin(null);
+                          clearRubberLine();
+                        }}
+                      >
+                        取消起点
+                      </button>
+                    </div>
+                  );
+                })()}
+                {line && (
+                  <div className="wire-quick-edit">
+                    <span>当前线号</span>
+                    <input
+                      value={line.wireNo || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const upd = { ...line, wireNo: val };
+                        commit({ ...p, lines: p.lines.map((x) => (x.id === line.id ? upd : x)) });
+                        wire(upd);
+                      }}
+                    />
+                    <select
+                      value={line.gauge || "1.0 mm²"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const upd = { ...line, gauge: val };
+                        commit({ ...p, lines: p.lines.map((x) => (x.id === line.id ? upd : x)) });
+                        wire(upd);
+                      }}
+                    >
+                      {["0.75 mm²", "1.0 mm²", "1.5 mm²", "2.5 mm²", "4.0 mm²", "6.0 mm²"].map((g) => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
+                    <button
+                      className="cab-del"
+                      onClick={() => {
+                        commit({ ...p, lines: p.lines.filter((x) => x.id !== line.id) });
+                        wire(null);
+                      }}
+                    >
+                      删线
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
           <div className="zoom">
@@ -2227,364 +2401,48 @@ function App({ initial }) {
           )}
         </article>
         {layout !== "2D" && (
-          <Cabinet
-            p={p}
-            routes={routes}
-            selected={key}
-            selectedLineId={line?.id || null}
-            pick={(id) => {
-              if (get(id).face !== face) swap(get(id).face);
-              focus(id);
-            }}
-          />
+          <Suspense fallback={<div className="three" style={{ display: "grid", placeItems: "center" }}>3D 视图加载中...</div>}>
+            <Cabinet
+              p={p}
+              routes={routes}
+              selected={key}
+              selectedLineId={line?.id || null}
+              paused={dragging}
+              pick={(id) => {
+                if (get(id).face !== face) swap(get(id).face);
+                focus(id);
+              }}
+            />
+          </Suspense>
         )}
           </>
         )}
       </div>
-      <aside className="right">
-        <h3>
-          属性
-          <span />
-          {obj && (
-            <Btn
-              icon={Copy}
-              title="复制副本"
-              onClick={() => add(obj, obj.x + 15, obj.y + 15)}
-            />
-          )}
-          {(obj || line) && <Btn icon={Trash2} title="删除" onClick={remove} />}
-        </h3>
-        {obj ? (
-          <>
-            <h4 className="sel">
-              {obj.cat || obj.name}　({obj.tag})
-            </h4>
-            {!hdr && (
-              <div className="identity">
-                {(obj.pic || obj.projection) && (
-                  <img src={obj.pic || obj.projection} />
-                )}
-                <div>
-                  {obj.name}
-                  <small>{obj.model}</small>
-                  <small>
-                    {obj.w} × {obj.h} {obj.d ? "× " + obj.d : ""} mm
-                  </small>
-                </div>
-              </div>
-            )}
-            {!hdr && (
-              <div className="meta">
-                {info.brand} · {info.series}
-                <small>
-                  {info.mesh ? "三维实体" : "近似外形"}
-                  {info.cad2d ? " · DWG / DXF" : ""}
-                  {info.cadOnly ? " · STEP 包络尺寸" : ""}
-                  {(obj.pinSource || info.pinSource) &&
-                    " · 端子：" + (obj.pinSource || info.pinSource)}
-                </small>
-                {info.libPath && <small>库文件：元器件库/{info.libPath}</small>}
-                {info.review && Array.isArray(info.cadSize) && (
-                  <small className="warning">
-                    CAD 包络 {info.cadSize.join(" × ")}{" "}
-                    mm，与库尺寸有差异，请复核
-                  </small>
-                )}
-                {typeof info.source === "string" &&
-                  info.source.startsWith("https://") && (
-                    <a href={info.source} target="_blank" rel="noreferrer">
-                      厂家页面 ↗
-                    </a>
-                  )}{" "}
-                {info.pdf && (
-                  <a href={info.pdf} target="_blank" rel="noreferrer">
-                    规格书 ↗
-                  </a>
-                )}
-              </div>
-            )}
-            <h4>基本属性</h4>
-            <Field
-              label="位号（标识）"
-              type="text"
-              v={obj.tag}
-              set={(tag) => patch({ tag })}
-            />
-            {!hdr && (
-              <div style={{ margin: "6px 0" }}>
-                <Btn
-                  icon={obj.locked ? Lock : Unlock}
-                  label={obj.locked ? "位置已锁定（自动布局保留）" : "锁定当前位置"}
-                  active={!!obj.locked}
-                  onClick={() => patch({ locked: !obj.locked })}
-                />
-              </div>
-            )}
-            {obj.kind === "duct" && (
-              <label>
-                线槽用途（强弱电隔离）
-                <select
-                  value={obj.ductType || "mixed"}
-                  onChange={(e) => patch({ ductType: e.target.value })}
-                >
-                  <option value="mixed">混合通用槽</option>
-                  <option value="power">强电动力专用槽</option>
-                  <option value="signal">弱电信号/控制专用槽</option>
-                </select>
-              </label>
-            )}
-            <div className="fields">
-              {["x", "y", "w", "h"].map((k, i) => (
-                <Field
-                  key={k}
-                  label={["X 坐标", "Y 坐标", "宽度 W", "高度 H"][i] + " (mm)"}
-                  v={obj[k]}
-                  set={i < 2 || hdr ? (v) => patch({ [k]: v }) : null}
-                />
-              ))}
-            </div>
-            {(obj.kind === "terminal" || obj.cat === "端子") && (
-              <div className="term-inline-box">
-                <b>端子排位数与附件配置</b>
-                <div className="fields">
-                  <label>
-                    位数 (1~64)
-                    <input
-                      type="number"
-                      min="1"
-                      max="64"
-                      value={obj.terminalMeta?.count ?? Math.max(1, Math.round((obj.pins?.length || 20) / 2))}
-                      onChange={(e) => {
-                        const c = Math.max(1, Math.min(64, Math.round(+e.target.value || 10)));
-                        patch(resizeTerminalStrip(obj, { count: c }));
-                      }}
-                    />
-                  </label>
-                  <label>
-                    排位号
-                    <input
-                      value={obj.terminalMeta?.stripTag ?? obj.tag}
-                      onChange={(e) => patch(resizeTerminalStrip(obj, { tag: e.target.value }))}
-                    />
-                  </label>
-                </div>
-                <div className="acc-list">
-                  {[
-                    ["endClamps", "左右固定端挡 (EW35)"],
-                    ["endCover", "右侧绝缘端板 (D-UK)"],
-                    ["markerHolder", "分组标记座 (KLM 牌)"],
-                  ].map(([ak, lbl]) => {
-                    const checked = obj.terminalMeta?.[ak] ?? true;
-                    return (
-                      <label key={ak}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => patch(resizeTerminalStrip(obj, { [ak]: e.target.checked }))}
-                        />
-                        {lbl}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {!hdr && (
-              <>
-                <h4>
-                  端子列表 · {obj.pins.length}
-                  <span />
-                  <Btn
-                    icon={BookmarkPlus}
-                    label="存回库"
-                    title="将当前尺寸和端子保存到 元器件库/自定义补充"
-                    onClick={saveToLibrary}
-                  />
-                  <Btn
-                    icon={Plus}
-                    label="补点"
-                    active={mode === "补点"}
-                    onClick={() => change(mode === "补点" ? "选择" : "补点")}
-                  />
-                </h4>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>端子号</th>
-                      <th>X (mm)</th>
-                      <th>Y (mm)</th>
-                      <th>出线</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {obj.pins.map(([n, x, y], i) => (
-                      <tr key={i} onClick={() => connect(obj, i)}>
-                        <td>{n}</td>
-                        <td>{round(obj.x + x)}</td>
-                        <td>{round(obj.y + obj.h - y)}</td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <select
-                            aria-label={n + " 出线方向"}
-                            value={
-                              obj.pins[i][3] || (y >= obj.h / 2 ? "上" : "下")
-                            }
-                            onChange={(e) =>
-                              patch({
-                                pins: obj.pins.map((v, j) =>
-                                  i === j ? [n, x, y, e.target.value, v[4]] : v,
-                                ),
-                              })
-                            }
-                          >
-                            {["上", "下", "左", "右"].map((t) => (
-                              <option key={t}>{t}</option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!obj.pins.length && (
-                  <p>未读取到坐标，可点击「补点」手动标记。</p>
-                )}
-              </>
-            )}
-          </>
-        ) : line ? (
-          <>
-            <h4>连接关系</h4>
-            {(() => {
-              const curRoute = routes.find((r) => r.l === line);
-              return (
-                <>
-                  <p>
-                    {curRoute?.length
-                      ? `三维实算净长 ${curRoute.length} mm${curRoute.crossDoor ? "（含跨门活动段 120mm 与门内走线）" : ""}`
-                      : "未入槽"}
-                  </p>
-                  {curRoute?.segregationWarning && (
-                    <p className="warning">
-                      ⚠ 强弱电混槽告警：经过不匹配的线槽，建议独立分配动力/信号槽
-                    </p>
-                  )}
-                </>
-              );
-            })()}
-            <Field
-              label="线号 / 号码管"
-              type="text"
-              v={line.wireNo || ""}
-              set={(wireNo) => editLine({ ...line, wireNo })}
-            />
-            <label>
-              线径规格 (mm²)
-              <select
-                value={line.gauge || ""}
-                onChange={(e) => editLine({ ...line, gauge: e.target.value })}
-              >
-                <option value="">自动按回路匹配 (1.0 / 2.5 mm²)</option>
-                {["0.5 mm²", "0.75 mm²", "1.0 mm²", "1.5 mm²", "2.5 mm²", "4.0 mm²", "6.0 mm²", "10.0 mm²"].map(
-                  (g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <WireChoice
-              value={line.role}
-              set={(r) => editLine({ ...line, role: r, color: wiring[r][2] })}
-            />
-            <p>
-              机械电气回路配色参考 IEC 60204-1 §13.2。+24 V 与 0 V
-              靠标识区分。红色相线属于项目约定。
-            </p>
-            {!line.role && <small>原线色 {wireInfo(line)[1]}</small>}
-            {(!line.role || line.role === "none") && (
-              <div className="colors">
-                {colors.map((c) => (
-                  <button
-                    key={c}
-                    title={"线色 " + c}
-                    style={{ background: c }}
-                    onClick={() => {
-                      const n = { ...line, role: undefined, color: c };
-                      commit({
-                        ...p,
-                        lines: p.lines.map((l) => (l === line ? n : l)),
-                      });
-                      wire(n);
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-            <p>
-              {desc(line.a)} → {desc(line.b)}
-            </p>
-          </>
-        ) : (
-          <>
-            <h4>柜体尺寸 · mm</h4>
-            <Presets
-              p={p}
-              apply={(v) => {
-                commit(v);
-                fit();
-              }}
-            />
-            {["width", "height", "depth", "w", "h"].map((k, i) => (
-              <Field
-                key={k}
-                label={["柜宽", "柜高", "柜深", "安装板宽", "安装板高"][i]}
-                v={p[k]}
-                set={(v) => {
-                  if (v >= 50 && v <= 10000) {
-                    commit({ ...p, box: "", [k]: v });
-                    fit();
-                  } else notice("请输入 50～10000 mm");
-                }}
-              />
-            ))}
-            <p>调整尺寸保留器件原坐标，请复核边界。</p>
-            <h4>柜体必备附件（3D 实时显示）</h4>
-            <div className="acc-list">
-              {[
-                ["docPocket", "前门内侧图纸文件夹（A4 资料袋）"],
-                ["cabinetLight", "顶部柜内 LED 照明灯与开关"],
-                ["coolingFan", "侧板散热风机与百叶滤网"],
-                ["groundingBar", "底部接地铜汇流排"],
-              ].map(([ak, label]) => {
-                const checked = p.accessories?.[ak] ?? true;
-                return (
-                  <label key={ak}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) =>
-                        commit({
-                          ...p,
-                          accessories: {
-                            docPocket: true,
-                            cabinetLight: true,
-                            coolingFan: true,
-                            groundingBar: true,
-                            ...(p.accessories || {}),
-                            [ak]: e.target.checked,
-                          },
-                        })
-                      }
-                    />
-                    {label}
-                  </label>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </aside>
+      <PropertyPanel
+        p={p}
+        parts={parts}
+        obj={obj}
+        info={info}
+        hdr={hdr}
+        line={line}
+        routes={routes}
+        mode={mode}
+        layout={layout}
+        panel={panel}
+        panelSet={panelSet}
+        patch={patch}
+        commit={commit}
+        add={add}
+        remove={remove}
+        editLine={editLine}
+        wire={wire}
+        connect={connect}
+        desc={desc}
+        change={change}
+        fit={fit}
+        notice={notice}
+        saveToLibrary={saveToLibrary}
+      />
       <footer>
         <Dot color="#0ca94e" size={30} strokeWidth={6} />
         {(() => {
@@ -2752,242 +2610,53 @@ function App({ initial }) {
           </div>
         )}
         {optOpen && (
-          <div className="audit opt-panel">
-            <h3>
-              智能优化与工程分析
-              <span />
-              <button
-                className="save"
-                onClick={() => {
-                  const res = autoLayout(p);
-                  commit(res.project);
-                  swap(0);
-                  notice(
-                    `已自动分区排布 ${res.summary.placed} 件器件（${res.summary.rows} 排，可 Ctrl+Z 撤销）`,
-                  );
-                }}
-              >
-                一键自动布局
-              </button>
-              <button
-                className="opt-apply"
-                onClick={() => {
-                  const res = autoWireByPotential(p);
-                  commit(res.project);
-                  notice(`已自动连接 ${res.addedCount} 条同电位及主回路导线`);
-                }}
-              >
-                一键自动连线
-              </button>
-              <button onClick={() => setOptOpen(false)}>关闭</button>
-            </h3>
-            <div className="opt-card">
-              <b>空间与柜体建议</b>
-              <p>
-                当前安装板 {p.w} × {p.h} mm（柜深 {p.depth} mm）；自动分区需{" "}
-                {layoutPlan.summary.requiredW} × {layoutPlan.summary.requiredH}{" "}
-                mm，最小柜深 {layoutPlan.summary.requiredD} mm。
-              </p>
-              {(!layoutPlan.summary.fitsWidth ||
-                !layoutPlan.summary.fitsHeight ||
-                !layoutPlan.summary.fitsDepth) &&
-                layoutPlan.summary.recommendedTemplate && (
-                  <button
-                    className="opt-apply"
-                    onClick={() => {
-                      const t = layoutPlan.summary.recommendedTemplate;
-                      const sized = {
-                        ...p,
-                        width: t.width,
-                        height: t.height,
-                        depth: t.depth,
-                        w: t.w,
-                        h: t.h,
-                        box: t.id,
-                      };
-                      commit(autoLayout(sized).project);
-                      fit();
-                      notice(`已切换推荐柜体 ${t.id} 并自动布局`);
-                    }}
-                  >
-                    一键适配推荐柜体：{layoutPlan.summary.recommendedTemplate.id}
-                  </button>
-                )}
-            </div>
-            <div className="opt-card">
-              <b>散热与温升评估（环境 {thermalInfo.ambientC}℃）</b>
-              <p>
-                估算总发热量 {thermalInfo.totalWatts} W · 有效散热面积{" "}
-                {thermalInfo.areaM2} m² · 预计自然温升 +{thermalInfo.deltaT} K
-                （柜内约 {thermalInfo.internalC}℃）
-              </p>
-              <p className={thermalInfo.needFan ? "warning" : ""}>
-                {thermalInfo.needFan
-                  ? `建议风量 ≥ ${thermalInfo.requiredAirflow} m³/h：${thermalInfo.fanRecommendation}`
-                  : thermalInfo.fanRecommendation}
-              </p>
-            </div>
-            <div className="opt-card">
-              <b>线槽规格推荐与槽满率</b>
-              {ductStats.length ? (
-                <>
-                  {ductStats.map((d) => (
-                    <p key={d.tag} className={d.overload ? "warning" : ""}>
-                      {d.tag}（当前 {d.size}）：经过 {d.wireCount} 根导线 · 占用率{" "}
-                      {d.fillPct}% → 推荐 {d.recommended}
-                    </p>
-                  ))}
-                  {ductStats.some((d) => d.overload) && (
-                    <button
-                      className="opt-apply"
-                      onClick={() => {
-                        const upgraded = {
-                          ...p,
-                          items: p.items.map((o) =>
-                            o.kind === "duct"
-                              ? o.w >= o.h
-                                ? { ...o, h: 40 }
-                                : { ...o, w: 40 }
-                              : o,
-                          ),
-                        };
-                        commit(upgraded);
-                        notice("已将线槽一键加宽至 40 mm");
-                      }}
-                    >
-                      一键加宽全部线槽至 40 mm
-                    </button>
-                  )}
-                </>
-              ) : (
-                <p>当前安装板暂无线槽，可点击上方「一键自动布局」生成。</p>
-              )}
-            </div>
-            <div className="opt-card">
-              <b>间隔与散热净距检查</b>
-              {clearanceTips.length ? (
-                clearanceTips.map((t, i) => (
-                  <p key={i} className="warning">
-                    {t}
-                  </p>
-                ))
-              ) : (
-                <p>安装板器件边距、横向及散热净距均满足基础要求。</p>
-              )}
-            </div>
-          </div>
+          <OptimizeModal
+            p={p}
+            layoutPlan={layoutPlan}
+            thermalInfo={thermalInfo}
+            powerBudget={powerBudget}
+            swingReport={swingReport}
+            ductStats={ductStats}
+            clearanceTips={clearanceTips}
+            commit={commit}
+            swap={swap}
+            fit={fit}
+            notice={notice}
+            onClose={() => setOptOpen(false)}
+          />
         )}
         {termOpen && (
-          <div className="audit opt-panel">
-            <h3>
-              端子排批量自动生成
-              <span />
-              <button onClick={() => setTermOpen(false)}>关闭</button>
-            </h3>
-            <div className="opt-card">
-              <b>选择端子系列、数量与附件（自动落位导轨）</b>
-              <div className="fields">
-                <label>
-                  端子型号系列
-                  <select
-                    value={termCfg.seriesId}
-                    onChange={(e) => setTermCfg({ ...termCfg, seriesId: e.target.value })}
-                  >
-                    {Object.values(TERMINAL_SERIES).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.brand} {s.model} ({s.pitch}mm/位)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  端子排位号
-                  <input
-                    value={termCfg.tag}
-                    onChange={(e) => setTermCfg({ ...termCfg, tag: e.target.value })}
-                    placeholder="如 X1 / X2"
-                  />
-                </label>
-                <label>
-                  端子位数 (1~64)
-                  <input
-                    type="number"
-                    min="1"
-                    max="64"
-                    value={termCfg.count}
-                    onChange={(e) => setTermCfg({ ...termCfg, count: Math.max(1, Math.min(64, +e.target.value || 10)) })}
-                  />
-                </label>
-                <label>
-                  编号预设格式
-                  <select
-                    value={termCfg.presetType}
-                    onChange={(e) => setTermCfg({ ...termCfg, presetType: e.target.value })}
-                  >
-                    <option value="io">IO端子 (24V, 0V, 1..N)</option>
-                    <option value="power">动力端子 (L1, L2, L3, N, PE..)</option>
-                    <option value="generic">纯数字 (1..N)</option>
-                  </select>
-                </label>
-              </div>
-              <div className="np-spec-pills" style={{ marginTop: 8 }}>
-                {[10, 16, 20, 24, 32].map((cnt) => (
-                  <button
-                    key={cnt}
-                    className={termCfg.count === cnt ? "active" : ""}
-                    onClick={() => setTermCfg({ ...termCfg, count: cnt })}
-                  >
-                    {cnt} 位
-                  </button>
-                ))}
-              </div>
-              <div className="acc-list" style={{ marginTop: 8 }}>
-                {[
-                  ["endClamps", "左右配齐 EW35 金属固定端挡（含安装螺丝）"],
-                  ["endCover", "右侧配齐 D-UK 绝缘端盖挡板"],
-                  ["markerHolder", "左侧端挡上方配 KLM 分组标记座（显式位号）"],
-                ].map(([ak, lbl]) => (
-                  <label key={ak}>
-                    <input
-                      type="checkbox"
-                      checked={!!termCfg[ak]}
-                      onChange={(e) => setTermCfg({ ...termCfg, [ak]: e.target.checked })}
-                    />
-                    {lbl}
-                  </label>
-                ))}
-              </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                <button
-                  className="save"
-                  onClick={() => {
-                    const res = placeTerminalStrip(p, termCfg);
-                    commit(res.project);
-                    focus(res.item.key);
-                    swap(0);
-                    setTermOpen(false);
-                    notice(`已生成 ${res.item.tag} (${termCfg.count}位端子排) 并安装到导轨`);
-                  }}
-                >
-                  一键生成到安装板导轨
-                </button>
-                <button
-                  className="opt-apply"
-                  onClick={() => {
-                    const res = placeTerminalStrip(p, termCfg);
-                    const wired = autoWireByPotential(res.project);
-                    commit(wired.project);
-                    focus(res.item.key);
-                    swap(0);
-                    setTermOpen(false);
-                    notice(`已生成 ${res.item.tag} 并自动接入 ${wired.addedCount} 条连线`);
-                  }}
-                >
-                  生成并一键自动连线
-                </button>
-              </div>
-            </div>
-          </div>
+          <TerminalModal
+            p={p}
+            termCfg={termCfg}
+            setTermCfg={setTermCfg}
+            commit={commit}
+            focus={focus}
+            swap={swap}
+            notice={notice}
+            onClose={() => setTermOpen(false)}
+          />
+        )}
+        {projOpen && (
+          <ProjectManagerModal
+            projectName={projectName}
+            cabinets={cabinets}
+            activeCabIdx={activeCabIdx}
+            p={p}
+            onSaveToDisk={saveProjectToDisk}
+            onLoadProjectData={(raw) => open(raw)}
+            onImportFileClick={() => file.current.click()}
+            onExportFile={save}
+            onNewBlank={() => {
+              const n = prompt("新建项目名称", "未命名成套项目");
+              if (n?.trim()) {
+                open(blank(n.trim()));
+                setProjOpen(false);
+              }
+            }}
+            notice={notice}
+            onClose={() => setProjOpen(false)}
+          />
         )}
         {circuitOpen && (
           <div className="audit opt-panel">
@@ -3136,111 +2805,6 @@ function App({ initial }) {
             </div>
           </div>
         )}
-        {priceOpen && (
-          <div className="audit opt-panel">
-            <h3>
-              整柜核价报价与版本变更对比
-              <span />
-              <button onClick={() => setPriceOpen(false)}>关闭</button>
-            </h3>
-            <div className="opt-card">
-              <b>实时成本与报价汇总（参考人民币）</b>
-              <p>
-                元器件合计：¥{pricingInfo.itemsCost} ｜ 柜体空箱：¥{pricingInfo.cabinetCost} ｜ 导轨线槽线材：¥{pricingInfo.materialCost} ｜ 成套人工：¥{pricingInfo.laborCost}
-              </p>
-              <p style={{ fontWeight: 700, color: "var(--act)" }}>
-                内部成本合计：¥{pricingInfo.totalCost} ｜ 建议对外含税报价（+18%）：¥{pricingInfo.quoteWithTax}
-              </p>
-              <button
-                className="opt-apply"
-                onClick={() => exportQuoteCsv(p, routes)}
-              >
-                导出核价与对外报价单 (.csv)
-              </button>
-            </div>
-            <div className="opt-card">
-              <b>工程版本快照与 Diff 变更对比</b>
-              <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                <input
-                  placeholder="版本备注（如 V1.0 初稿）"
-                  value={snapLabel}
-                  onChange={(e) => setSnapLabel(e.target.value)}
-                />
-                <button
-                  className="save"
-                  onClick={() => {
-                    const nextP = createSnapshot(p, snapLabel.trim());
-                    update(nextP);
-                    setSnapLabel("");
-                    notice("已保存工程版本快照");
-                  }}
-                >
-                  保存快照
-                </button>
-              </div>
-              {(p.snapshots || []).length > 0 && (
-                <>
-                  <label style={{ marginTop: 8 }}>
-                    选择历史快照进行对比：
-                    <select
-                      value={compareSnapId}
-                      onChange={(e) => setCompareSnapId(e.target.value)}
-                    >
-                      <option value="">-- 请选择版本 --</option>
-                      {p.snapshots.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label} ({s.time})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {(() => {
-                    const snapObj = p.snapshots.find((s) => s.id === compareSnapId);
-                    if (!snapObj) return null;
-                    const diff = diffProjects(snapObj, p);
-                    return (
-                      <div style={{ marginTop: 6, fontSize: 12 }}>
-                        {!diff.hasChanges ? (
-                          <p>与「{snapObj.label}」相比无结构、坐标或接线变更。</p>
-                        ) : (
-                          <>
-                            {diff.sizeChanged && <p className="warning">尺寸变更：{diff.sizeChanged}</p>}
-                            {diff.addedItems.length > 0 && <p>新增器件：{diff.addedItems.join("、")}</p>}
-                            {diff.removedItems.length > 0 && <p className="warning">删除器件：{diff.removedItems.join("、")}</p>}
-                            {diff.changedItems.length > 0 && <p>替换型号：{diff.changedItems.join("、")}</p>}
-                            {diff.movedItems?.length > 0 && <p>位置调整：{diff.movedItems.join("；")}</p>}
-                            {diff.railDuctChanges?.length > 0 && <p>导轨/线槽变更：{diff.railDuctChanges.join("；")}</p>}
-                            {diff.wireChanges?.length > 0 && (
-                              <div className="warning">
-                                接线变更 ({diff.wireChanges.length})：
-                                {diff.wireChanges.map((wc, idx) => (
-                                  <div key={idx}>• {wc}</div>
-                                ))}
-                              </div>
-                            )}
-                            {diff.lineDiff !== 0 && <p>连线数量变化：{diff.lineDiff > 0 ? `+${diff.lineDiff}` : diff.lineDiff} 条</p>}
-                          </>
-                        )}
-                        <button
-                          className="opt-apply"
-                          style={{ marginTop: 8 }}
-                          onClick={() => {
-                            if (confirm(`确认将当前机柜恢复到快照「${snapObj.label}」？（恢复操作支持撤销）`)) {
-                              commit(restoreSnapshot(p, snapObj.id));
-                              notice(`已恢复至版本「${snapObj.label}」`);
-                            }
-                          }}
-                        >
-                          恢复此版本
-                        </button>
-                      </div>
-                    );
-                  })()}
-                </>
-              )}
-            </div>
-          </div>
-        )}
         {npOpen && (
           <div className="audit opt-panel">
             <h3>
@@ -3376,115 +2940,16 @@ function App({ initial }) {
           </div>
         )}
         {exportOpen && (
-          <div className="audit opt-panel">
-            <h3>
-              一键工程交付中心
-              <span />
-              <button onClick={() => setExportOpen(false)}>关闭</button>
-            </h3>
-            <div className="action-grid">
-              <button
-                className="opt-card"
-                onClick={() => {
-                  downloadText(
-                    `${p.name}_安装板与柜门开孔图.dxf`,
-                    generateLayoutDxf(p, routes),
-                    "application/dxf",
-                  );
-                  notice("已导出 CAD 安装板布置与柜门开孔图 (.dxf)");
-                }}
-              >
-                <b>安装板与柜门开孔图 (CAD .dxf)</b>
-                <p>含柜体轮廓、安装板安装孔、导轨、线槽、器件及门开孔尺寸</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  const numbered = assignWireNumbers(p);
-                  downloadText(
-                    `${p.name}_电气原理图.dxf`,
-                    generateSchematicDxf(numbered, inspect(numbered).routes),
-                    "application/dxf",
-                  );
-                  notice("已导出 CAD 电气原理图 (.dxf)");
-                }}
-              >
-                <b>电气原理图 (CAD .dxf)</b>
-                <p>含电源母线、IEC 器件符号框、端子编号与自动线号标注</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  const numbered = assignWireNumbers(p);
-                  const html = generatePdfReportHtml(
-                    numbered,
-                    inspect(numbered).routes,
-                  );
-                  const win = window.open("", "_blank");
-                  if (!win) return notice("请允许浏览器弹出打印窗口");
-                  win.document.write(html);
-                  win.document.close();
-                  setTimeout(() => win.print(), 300);
-                }}
-              >
-                <b>全套工程图纸与原理图 (PDF 打印)</b>
-                <p>包含 BOM 汇总、矢量安装板/门开孔图、原理图与接线表</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  exportBomCsv(p);
-                  notice("已导出按型号汇总的元器件采购清单");
-                }}
-              >
-                <b>本柜元器件采购清单 (BOM .csv)</b>
-                <p>按品牌与型号合并统计当前机柜数量、导轨线槽总长及位号</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  const allCabs = cabinets.map((c, idx) => (idx === activeCabIdx ? p : c));
-                  exportMultiCabinetBomCsv(projectName, allCabs);
-                  notice(`已导出整项目 ${allCabs.length} 台柜体合并采购清单`);
-                }}
-              >
-                <b>整项目多柜合并 BOM (.csv)</b>
-                <p>合并当前项目全部 {cabinets.length} 台控制柜物料采购总数与 2m 辅材根数</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  const numbered = assignWireNumbers(p);
-                  exportCutListCsv(numbered, inspect(numbered).routes);
-                  notice("已导出加工下料与号码管接线表");
-                }}
-              >
-                <b>加工下料与号码管表 (.csv)</b>
-                <p>含自动线号、建议线径、三维净长及参考下料总长</p>
-              </button>
-              <button
-                className="opt-card"
-                onClick={() => {
-                  exportQuoteCsv(p, routes);
-                  notice("已导出核价与对外正式报价单");
-                }}
-              >
-                <b>核价与对外正式报价单 (.csv)</b>
-                <p>含器件成本、柜体辅材、成套人工与含税对外报价</p>
-              </button>
-            </div>
-            {stockPlan.length > 0 && (
-              <div className="opt-card" style={{ marginTop: 10 }}>
-                <b>导轨与线槽 2000mm 标准定长套裁优化（锯缝 5mm）</b>
-                {stockPlan.map((s) => (
-                  <p key={s.keyLabel} style={{ fontSize: 12, marginTop: 4 }}>
-                    <b>{s.keyLabel}</b>：需 <b>{s.barsNeeded}</b> 根（利用率 {s.utilizationPct}%）—{" "}
-                    {s.schedule.map((b) => `#${b.barNo}[${b.cuts.join("+")}]余${b.scrap}`).join("，")}
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
+          <ExportCenterModal
+            p={p}
+            routes={routes}
+            cabinets={cabinets}
+            activeCabIdx={activeCabIdx}
+            projectName={projectName}
+            stockPlan={stockPlan}
+            notice={notice}
+            onClose={() => setExportOpen(false)}
+          />
         )}
         <i />
         器件库 {parts.length}
@@ -3492,9 +2957,9 @@ function App({ initial }) {
         {faces[face]}　{W} × {H} mm
         <i />
         器件 {elements.filter((o) => !rails(o)).length}　连线{" "}
-        {p.lines.filter((l) => get(l.a.key).face === face).length}
+        {p.lines.filter((l) => get(l.a.key)?.face === face).length}
         <span />
-        {cursor && cursor + " mm"}
+        <span ref={cursorRef} className="cursor-hud" />
         <i />
         <label className="gridchoice">
           网格
@@ -3576,301 +3041,15 @@ function App({ initial }) {
           </div>
         </div>
       )}
-      {propModalKey && (() => {
-        const mo = p.items.find((o) => o.key === propModalKey);
-        if (!mo) return null;
-        const mRails = rails(mo);
-        const patchMo = (changes) => {
-          const next = changes.key ? changes : { ...mo, ...changes };
-          commit({
-            ...p,
-            items: syncLinkedPlates(
-              p.items.map((o) => (o.key === mo.key ? next : o)),
-              p.width,
-            ),
-          });
-        };
-        return (
-          <div className="guide-backdrop" onClick={() => setPropModalKey(null)}>
-            <div className="prop-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="guide-hdr">
-                <div>
-                  <h3>元件属性设置 · {mo.tag}</h3>
-                  <p className="muted">
-                    {mo.cat || mo.kind} {mo.model ? `· ${mo.model}` : ""} {mo.brand ? `· ${mo.brand}` : ""}
-                  </p>
-                </div>
-                <button onClick={() => setPropModalKey(null)}>关闭 (Esc)</button>
-              </div>
-              <div className="guide-body">
-                <div className="fields">
-                  <label>
-                    位号 (Tag)
-                    <input
-                      value={mo.tag || ""}
-                      onChange={(e) => patchMo({ tag: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    安装面
-                    <select
-                      value={mo.face}
-                      onChange={(e) => {
-                        const nf = +e.target.value;
-                        patchMo({ face: nf });
-                        swap(nf);
-                      }}
-                    >
-                      {faces.map((fn, fi) => (
-                        <option key={fi} value={fi}>
-                          {fn}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    名称
-                    <input
-                      value={mo.name || ""}
-                      onChange={(e) => patchMo({ name: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    型号
-                    <input
-                      value={mo.model || ""}
-                      onChange={(e) => patchMo({ model: e.target.value })}
-                    />
-                  </label>
-                </div>
-                <div className="fields" style={{ marginTop: 8 }}>
-                  {["x", "y", "w", "h"].map((k, idx) => (
-                    <label key={k}>
-                      {["X 坐标", "Y 坐标", "宽度 W", "高度 H"][idx]} (mm)
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={mo[k]}
-                        readOnly={idx >= 2 && !mRails}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) patchMo({ [k]: round(v) });
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-                <div style={{ display: "flex", gap: 12, alignItems: "center", marginTop: 8 }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
-                    <input
-                      type="checkbox"
-                      style={{ width: "auto" }}
-                      checked={!!mo.locked}
-                      onChange={(e) => patchMo({ locked: e.target.checked })}
-                    />
-                    锁定位置防止误拖
-                  </label>
-                  <label style={{ flex: 1, display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
-                    备注
-                    <input
-                      value={mo.note || ""}
-                      onChange={(e) => patchMo({ note: e.target.value })}
-                      placeholder="选填施工/接线说明"
-                    />
-                  </label>
-                </div>
-
-                {mo.kind === "duct" && (
-                  <div className="term-inline-box" style={{ marginTop: 10 }}>
-                    <b>线槽参数快捷配置</b>
-                    <div className="fields">
-                      <label>
-                        线槽用途（强弱电隔离）
-                        <select
-                          value={mo.ductType || "mixed"}
-                          onChange={(e) => patchMo({ ductType: e.target.value })}
-                        >
-                          <option value="mixed">混合通用槽</option>
-                          <option value="power">强电动力专用槽</option>
-                          <option value="signal">弱电信号/控制专用槽</option>
-                        </select>
-                      </label>
-                      <label>
-                        线槽深度 (mm)
-                        <input
-                          type="number"
-                          value={mo.d || 50}
-                          onChange={(e) => patchMo({ d: Math.max(15, +e.target.value || 50) })}
-                        />
-                      </label>
-                    </div>
-                    <div className="np-spec-pills" style={{ marginTop: 6 }}>
-                      {[25, 35, 40, 50, 60].map((sw) => (
-                        <button
-                          key={sw}
-                          onClick={() =>
-                            patchMo(
-                              mo.w >= mo.h
-                                ? { h: sw, name: `线槽 ${sw}×${mo.d || 50}` }
-                                : { w: sw, name: `线槽 ${sw}×${mo.d || 50}` },
-                            )
-                          }
-                        >
-                          槽宽 {sw}mm
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {mo.kind === "rail" && (
-                  <div className="term-inline-box" style={{ marginTop: 10 }}>
-                    <b>DIN 导轨定位</b>
-                    <button
-                      onClick={() => patchMo({ x: round((W - mo.w) / 2) })}
-                    >
-                      在安装板上水平居中
-                    </button>
-                  </div>
-                )}
-
-                {(mo.kind === "terminal" || mo.cat === "端子") && (
-                  <div className="term-inline-box" style={{ marginTop: 10 }}>
-                    <b>端子排位数与附件配置</b>
-                    <div className="fields">
-                      <label>
-                        位数 (1~64)
-                        <input
-                          type="number"
-                          min="1"
-                          max="64"
-                          value={mo.terminalMeta?.count ?? Math.max(1, Math.round((mo.pins?.length || 20) / 2))}
-                          onChange={(e) => {
-                            const c = Math.max(1, Math.min(64, Math.round(+e.target.value || 10)));
-                            patchMo(resizeTerminalStrip(mo, { count: c }));
-                          }}
-                        />
-                      </label>
-                      <label>
-                        排位号
-                        <input
-                          value={mo.terminalMeta?.stripTag ?? mo.tag}
-                          onChange={(e) => patchMo(resizeTerminalStrip(mo, { tag: e.target.value }))}
-                        />
-                      </label>
-                    </div>
-                    <div className="acc-list">
-                      {[
-                        ["endClamps", "左右固定端挡 (EW35)"],
-                        ["endCover", "右侧绝缘端板 (D-UK)"],
-                        ["markerHolder", "分组标记座 (KLM 牌)"],
-                      ].map(([ak, lbl]) => (
-                        <label key={ak}>
-                          <input
-                            type="checkbox"
-                            checked={mo.terminalMeta?.[ak] ?? true}
-                            onChange={(e) => patchMo(resizeTerminalStrip(mo, { [ak]: e.target.checked }))}
-                          />
-                          {lbl}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {mo.cat === "铭牌" && (
-                  <div className="term-inline-box" style={{ marginTop: 10 }}>
-                    <b>铭牌排版</b>
-                    <button
-                      className="opt-apply"
-                      onClick={() => {
-                        setPropModalKey(null);
-                        setLayout("铭牌设计");
-                      }}
-                    >
-                      打开铭牌排版工作台修改内容与样式
-                    </button>
-                  </div>
-                )}
-
-                {!mRails && (mo.pins?.length > 0) && (
-                  <div style={{ marginTop: 10 }}>
-                    <b className="guide-sec-lbl">接线端子出线方向 ({mo.pins.length} 个接线点)</b>
-                    <div className="prop-pins-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>端子号</th>
-                            <th>X</th>
-                            <th>Y</th>
-                            <th>出线方向</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {mo.pins.map(([pn, px, py], idx) => (
-                            <tr key={idx}>
-                              <td>{pn}</td>
-                              <td>{round(mo.x + px)}</td>
-                              <td>{round(mo.y + mo.h - py)}</td>
-                              <td>
-                                <select
-                                  value={mo.pins[idx][3] || (py >= mo.h / 2 ? "上" : "下")}
-                                  onChange={(e) =>
-                                    patchMo({
-                                      pins: mo.pins.map((v, j) =>
-                                        j === idx ? [pn, px, py, e.target.value, v[4]] : v,
-                                      ),
-                                    })
-                                  }
-                                >
-                                  {["上", "下", "左", "右"].map((t) => (
-                                    <option key={t}>{t}</option>
-                                  ))}
-                                </select>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="guide-ftr">
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    onClick={() => {
-                      add(mo, mo.x + 15, mo.y + 15);
-                      setPropModalKey(null);
-                    }}
-                  >
-                    复制一份
-                  </button>
-                  <button
-                    className="cab-del"
-                    onClick={() => {
-                      commit({
-                        ...p,
-                        items: p.items.filter(
-                          (i) => i.key !== mo.key && (i.ownerKey || i.plateMeta?.ownerKey) !== mo.key,
-                        ),
-                        lines: p.lines.filter((l) => l.a.key !== mo.key && l.b.key !== mo.key),
-                      });
-                      setPropModalKey(null);
-                      focus(null);
-                    }}
-                  >
-                    删除元件
-                  </button>
-                </div>
-                <button className="save" onClick={() => setPropModalKey(null)}>
-                  完成
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {!libOpen && !wide && layout !== "3D" && !(layout === "分屏" && panel) && (
+        <button
+          className="lib-pop-tab"
+          title="展开左侧器件库 (快捷键 B)"
+          onClick={() => setLibOpen(true)}
+        >
+          » 器件库
+        </button>
+      )}
     </main>
   );
 }
